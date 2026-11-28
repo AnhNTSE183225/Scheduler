@@ -314,21 +314,35 @@ if (-not $SkipTailscale) {
 
 Write-Host "[3/3] Starting Application in 100% Optimized Production Mode..." -ForegroundColor Green
 
-$env:RUST_LOG = if ($env:RUST_LOG) { $env:RUST_LOG } else { "info" }
-$env:LOG_FORMAT = "json"
-$env:RUST_BACKTRACE = "1"
-$env:APP__SERVER__PORT = "$BackendPort"
-if ($tailscaleDnsHost -and -not $env:APP__SERVER__FRONTEND_URL) {
-    $env:APP__SERVER__FRONTEND_URL = "https://$tailscaleDnsHost"
-}
+$prevRustLog = $env:RUST_LOG
+$prevLogFormat = $env:LOG_FORMAT
+$prevRustBacktrace = $env:RUST_BACKTRACE
+$prevAppServerPort = $env:APP__SERVER__PORT
+$prevAppFrontendUrl = $env:APP__SERVER__FRONTEND_URL
 
-$backProc = Start-Process `
-    -FilePath $backendExe `
-    -WorkingDirectory $backendDir `
-    -RedirectStandardOutput $backendOutLog `
-    -RedirectStandardError $backendErrLog `
-    -WindowStyle Hidden `
-    -PassThru
+try {
+    if (-not $env:RUST_LOG) { $env:RUST_LOG = "info" }
+    if (-not $env:LOG_FORMAT) { $env:LOG_FORMAT = "json" }
+    if (-not $env:RUST_BACKTRACE) { $env:RUST_BACKTRACE = "1" }
+    $env:APP__SERVER__PORT = "$BackendPort"
+    if ($tailscaleDnsHost -and -not $env:APP__SERVER__FRONTEND_URL) {
+        $env:APP__SERVER__FRONTEND_URL = "https://$tailscaleDnsHost"
+    }
+
+    $backProc = Start-Process `
+        -FilePath $backendExe `
+        -WorkingDirectory $backendDir `
+        -RedirectStandardOutput $backendOutLog `
+        -RedirectStandardError $backendErrLog `
+        -WindowStyle Hidden `
+        -PassThru
+} finally {
+    $env:RUST_LOG = $prevRustLog
+    $env:LOG_FORMAT = $prevLogFormat
+    $env:RUST_BACKTRACE = $prevRustBacktrace
+    $env:APP__SERVER__PORT = $prevAppServerPort
+    $env:APP__SERVER__FRONTEND_URL = $prevAppFrontendUrl
+}
 
 $frontProc = Start-Process `
     -FilePath $npmExecutable `
