@@ -153,7 +153,8 @@ export interface SseNotificationEvent {
     | 'rsvp_updated'
     | 'reminder'
     | 'member_joined'
-    | 'member_removed';
+    | 'member_removed'
+    | 'calendar_deleted';
   calendarId: string;
   eventId: string;
   title?: string;

@@ -35,6 +35,12 @@ export function joinCalendarSpace(inviteCode: string): Promise<StateMachineDTO<{
   });
 }
 
+export function deleteCalendarSpace(calendarId: string): Promise<StateMachineDTO<{ deleted: boolean }>> {
+  return apiFetch(`/calendars/${encodeURIComponent(calendarId)}`, {
+    method: 'DELETE',
+  });
+}
+
 export function fetchCalendarMembers(calendarId: string): Promise<StateMachineDTO<{ members: GroupMember[] }>> {
   return apiFetch(`/calendars/${encodeURIComponent(calendarId)}/members`);
 }

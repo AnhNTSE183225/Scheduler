@@ -1,8 +1,9 @@
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
-import { Check, ChevronDown, X } from 'lucide-solid';
+import { Check, ChevronDown, Trash2, X } from 'lucide-solid';
 import { deleteCalendarMember } from '@/api/schedule';
 import { AvatarBadge } from '@/components/schedule/AvatarBadge';
 import { authStore } from '@/stores/authStore';
+import { billStore } from '@/stores/billStore';
 import { scheduleStore } from '@/stores/scheduleStore';
 
 export function MobileGroupsTab() {
@@ -14,9 +15,16 @@ export function MobileGroupsTab() {
   const [nameInput, setNameInput] = createSignal('');
   const [codeInput, setCodeInput] = createSignal('');
   const [busy, setBusy] = createSignal(false);
+  const [confirmDelete, setConfirmDelete] = createSignal(false);
   const [err, setErr] = createSignal('');
   const [copiedCode, setCopiedCode] = createSignal(false);
   const [copiedLink, setCopiedLink] = createSignal(false);
+
+  createEffect(() => {
+    void selectedId();
+    setConfirmDelete(false);
+    setErr('');
+  });
 
   createEffect(() => {
     const groups = groupCalendars();
@@ -74,6 +82,22 @@ export function MobileGroupsTab() {
       setCodeInput('');
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Invalid invite code');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteGroup = async () => {
+    const cal = activeCal();
+    if (!cal || cal.isPersonal) return;
+    setBusy(true);
+    setErr('');
+    try {
+      await authStore.deleteGroup(cal.id);
+      billStore.removeByCalendar(cal.id);
+      setConfirmDelete(false);
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : 'Failed to delete group');
     } finally {
       setBusy(false);
     }
@@ -189,6 +213,52 @@ export function MobileGroupsTab() {
           Join via Code
         </button>
       </div>
+
+      <Show when={activeCal() && !activeCal()!.isPersonal && isOwner()}>
+        <div class="mt-[18px] rounded-[23.5px] border border-destructive/30 bg-destructive/5 pt-4 px-[21.5px] pb-5 space-y-3">
+          <div class="text-xs font-semibold uppercase tracking-wider text-destructive">
+            Danger Zone
+          </div>
+          <p class="text-xs text-muted-foreground leading-relaxed">
+            Deleting <strong>{activeCal()!.name}</strong> permanently removes all events, split bills, and members from this group.
+          </p>
+          <Show when={err() && !actionSheet()}>
+            <p class="text-xs text-destructive">{err()}</p>
+          </Show>
+          <Show
+            when={confirmDelete()}
+            fallback={
+              <button
+                type="button"
+                disabled={busy()}
+                onClick={() => setConfirmDelete(true)}
+                class="w-full h-11 rounded-full border border-destructive/40 text-destructive text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Trash2 size={14} /> Delete Group
+              </button>
+            }
+          >
+            <div class="flex gap-2">
+              <button
+                type="button"
+                disabled={busy()}
+                onClick={() => setConfirmDelete(false)}
+                class="flex-1 h-11 rounded-full border border-border text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy()}
+                onClick={() => void handleDeleteGroup()}
+                class="flex-1 h-11 rounded-full bg-destructive text-destructive-foreground text-sm font-semibold disabled:opacity-50"
+              >
+                {busy() ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </Show>
+        </div>
+      </Show>
       </div>
 
       {/* Group Selector Sheet */}

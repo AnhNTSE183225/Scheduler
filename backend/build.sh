@@ -27,18 +27,36 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 cd "$ROOT_DIR"
 
-if [ "${1:-}" = "-Clean" ] || [ "${1:-}" = "--clean" ]; then
-    echo "Cleaning build artifacts..."
-    cargo clean
+if [ -z "${CARGO_TARGET_DIR:-}" ] && ! cargo config get build.target-dir >/dev/null 2>&1; then
+    export CARGO_TARGET_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cargo-target"
 fi
 
-echo "Compiling Rust binary in release mode (--release)..."
+PKG_NAME="$(sed -n 's/^name[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"
+BIN_NAME="${PKG_NAME:-scheduler-backend}"
+TARGET_ROOT="${CARGO_TARGET_DIR:-$(cargo config get build.target-dir 2>/dev/null | tr -d '"' || echo "$ROOT_DIR/target")}"
+
+if [ "${1:-}" = "-Clean" ] || [ "${1:-}" = "--clean" ]; then
+    echo "Cleaning build artifacts for $BIN_NAME..."
+    rm -rf "$ROOT_DIR/target"
+    if [ -n "$PKG_NAME" ]; then
+        cargo clean -p "$PKG_NAME" || true
+    else
+        cargo clean
+    fi
+fi
+
+echo "Compiling Rust binary in release mode (--release, shared target: $TARGET_ROOT)..."
 cargo build --release
 
-RELEASE_BIN="$ROOT_DIR/target/release/scheduler-backend"
-if [ ! -f "$RELEASE_BIN" ]; then
-    echo "ERROR: Target binary not found at $RELEASE_BIN"
+mkdir -p "$ROOT_DIR/target/release"
+BUILT_BIN="$TARGET_ROOT/release/$BIN_NAME"
+RELEASE_BIN="$ROOT_DIR/target/release/$BIN_NAME"
+if [ ! -f "$BUILT_BIN" ]; then
+    echo "ERROR: Target binary not found at $BUILT_BIN"
     exit 1
+fi
+if [ "$(realpath "$BUILT_BIN")" != "$(realpath -m "$RELEASE_BIN")" ]; then
+    cp -f "$BUILT_BIN" "$RELEASE_BIN"
 fi
 
 BIN_SIZE="$(du -h "$RELEASE_BIN" | cut -f1)"

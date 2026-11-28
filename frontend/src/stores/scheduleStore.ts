@@ -145,6 +145,17 @@ export const scheduleStore = {
         try {
           const msg = JSON.parse(e.data) as SseNotificationEvent;
           if (msg.kind === 'connected') return;
+          if (msg.kind === 'calendar_deleted') {
+            es.close();
+            if (eventSources.get(calendarId) === es) {
+              eventSources.delete(calendarId);
+            }
+            setEvents((prev) => prev.filter((ev) => ev.calendarId !== calendarId));
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('pulseplan:calendar-deleted', { detail: calendarId }));
+            }
+            return;
+          }
           if (msg.kind === 'reminder' && msg.title) {
             showToast(`${msg.title}${msg.message ? ` — ${msg.message}` : ''}`);
           }

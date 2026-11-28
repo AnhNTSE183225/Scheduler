@@ -42,4 +42,15 @@ export const billStore = {
     await deleteBill(billId);
     setBills((prev) => prev.filter((b) => b.id !== billId));
   },
+
+  removeByCalendar(calendarId: string) {
+    setBills((prev) => prev.filter((b) => b.calendarId !== calendarId));
+  },
 };
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pulseplan:calendar-deleted', (e: Event) => {
+    const calId = (e as CustomEvent<string>).detail;
+    if (calId) billStore.removeByCalendar(calId);
+  });
+}

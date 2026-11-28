@@ -27,6 +27,10 @@ pub fn build_router(state: AppState) -> Router {
         // Calendars / Groups
         .route("/api/calendars", get(calendars::list_calendars).post(calendars::create_calendar))
         .route("/api/calendars/join", post(calendars::join_calendar))
+        .route(
+            "/api/calendars/{calendar_id}",
+            axum::routing::delete(calendars::delete_calendar),
+        )
         .route("/api/calendars/{calendar_id}/members", get(calendars::list_members))
         .route(
             "/api/calendars/{calendar_id}/members/{member_id}",

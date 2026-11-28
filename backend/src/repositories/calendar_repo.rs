@@ -29,6 +29,10 @@ pub trait CalendarRepository: Send + Sync {
         calendar_id: &str,
         target_user_id: &str,
     ) -> impl Future<Output = Result<bool, AppError>> + Send;
+    fn delete_calendar(
+        &self,
+        calendar_id: &str,
+    ) -> impl Future<Output = Result<bool, AppError>> + Send;
 }
 
 #[derive(Clone)]
@@ -281,6 +285,47 @@ impl CalendarRepository for SqliteCalendarRepository {
         .bind(target_user_id)
         .execute(&self.pool)
         .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn delete_calendar(&self, calendar_id: &str) -> Result<bool, AppError> {
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query(
+            "DELETE FROM schedule_reminders WHERE event_id IN (SELECT id FROM schedule_events WHERE calendar_id = ?)",
+        )
+        .bind(calendar_id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "DELETE FROM push_subscriptions WHERE event_id IN (SELECT id FROM schedule_events WHERE calendar_id = ?)",
+        )
+        .bind(calendar_id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query("DELETE FROM schedule_events WHERE calendar_id = ?")
+            .bind(calendar_id)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query("DELETE FROM split_bills WHERE calendar_id = ?")
+            .bind(calendar_id)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query("DELETE FROM calendar_members WHERE calendar_id = ?")
+            .bind(calendar_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let res = sqlx::query("DELETE FROM calendars WHERE id = ? AND is_personal = 0")
+            .bind(calendar_id)
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
         Ok(res.rows_affected() > 0)
     }
 }

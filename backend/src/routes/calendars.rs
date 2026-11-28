@@ -14,6 +14,7 @@ use axum::{
 };
 use serde_json::json;
 use std::net::SocketAddr;
+use tracing::info;
 use validator::Validate;
 
 pub async fn list_calendars(
@@ -144,4 +145,47 @@ pub async fn remove_member(
     });
 
     Ok(Json(StateMachineDTO::active(json!({ "removed": true }))))
+}
+
+pub async fn delete_calendar(
+    Path(calendar_id): Path<String>,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, AppError> {
+    let session = require_session(&headers, &state).await?;
+
+    let cal = state
+        .cal_repo
+        .get_calendar(&calendar_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Group not found".to_string()))?;
+
+    if cal.is_personal {
+        return Err(AppError::BadRequest(
+            "Cannot delete a personal calendar".to_string(),
+        ));
+    }
+    if cal.owner_id != session.user.id {
+        return Err(AppError::Forbidden(
+            "Only the group creator can delete this group".to_string(),
+        ));
+    }
+
+    let deleted = state.cal_repo.delete_calendar(&calendar_id).await?;
+    if !deleted {
+        return Err(AppError::NotFound("Group not found".to_string()));
+    }
+
+    state.sse_svc.broadcast(SseNotificationEvent {
+        kind: "calendar_deleted".to_string(),
+        calendar_id: calendar_id.clone(),
+        event_id: String::new(),
+        title: Some(cal.name),
+        message: Some("Group deleted".to_string()),
+        timestamp: now_sec(),
+    });
+
+    info!(calendar_id = %calendar_id, owner_id = %session.user.id, "Group calendar deleted");
+
+    Ok(Json(StateMachineDTO::active(json!({ "deleted": true }))))
 }

@@ -1,7 +1,7 @@
 import { createSignal, untrack } from 'solid-js';
 import { changePassword, fetchMe, postLogin, postLogout, postRegister, updateProfile } from '@/api/auth';
 import { getStoredToken, setStoredToken } from '@/api/client';
-import { createCalendarSpace, joinCalendarSpace } from '@/api/schedule';
+import { createCalendarSpace, deleteCalendarSpace, joinCalendarSpace } from '@/api/schedule';
 import type { CalendarSpace, EntityStatus, User } from '@/models/schedule';
 
 const [status, setStatus] = createSignal<EntityStatus>('idle');
@@ -123,6 +123,11 @@ export const authStore = {
     }
   },
 
+  async deleteGroup(calendarId: string): Promise<void> {
+    await deleteCalendarSpace(calendarId);
+    authStore.leaveGroup(calendarId);
+  },
+
   async updateProfile(
     displayName: string,
     bankBin?: string | null,
@@ -149,3 +154,10 @@ export const authStore = {
     transitionTo('disconnected', 'User logged out');
   },
 };
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pulseplan:calendar-deleted', (e: Event) => {
+    const calId = (e as CustomEvent<string>).detail;
+    if (calId) authStore.leaveGroup(calId);
+  });
+}

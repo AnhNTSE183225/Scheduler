@@ -7,6 +7,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { SlidingSegmentedControl } from '@/components/ui/SlidingSegmentedControl';
 import type { GroupMember } from '@/models/schedule';
 import { authStore } from '@/stores/authStore';
+import { billStore } from '@/stores/billStore';
 import { scheduleStore } from '@/stores/scheduleStore';
 
 export function GroupModal(props: {
@@ -20,6 +21,7 @@ export function GroupModal(props: {
   const [members, setMembers] = createSignal<GroupMember[]>([]);
   const [membersLoading, setMembersLoading] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
+  const [confirmDelete, setConfirmDelete] = createSignal(false);
   const [error, setError] = createSignal('');
   const [copiedCode, setCopiedCode] = createSignal(false);
 
@@ -48,6 +50,8 @@ export function GroupModal(props: {
     on(
       () => [props.open, activeCal()?.id, activeCal()?.isPersonal] as const,
       ([open, calId, isPersonal]) => {
+        setConfirmDelete(false);
+        setError('');
         if (open && calId && isPersonal === false) {
           void loadMembers(calId);
         } else if (!open) {
@@ -107,6 +111,23 @@ export function GroupModal(props: {
     await navigator.clipboard.writeText(code);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const handleDeleteGroup = async () => {
+    const cal = activeCal();
+    if (!cal || cal.isPersonal) return;
+    setError('');
+    setBusy(true);
+    try {
+      await authStore.deleteGroup(cal.id);
+      billStore.removeByCalendar(cal.id);
+      setConfirmDelete(false);
+      props.onClose();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to delete group');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -214,6 +235,49 @@ export function GroupModal(props: {
                   </For>
                 </div>
               </div>
+
+              <Show when={cal().ownerId === currentUserId()}>
+                <div class="detail-block flex items-center justify-between gap-3 border-destructive/25">
+                  <div class="min-w-0">
+                    <div class="text-xs font-semibold text-foreground">Delete Group</div>
+                    <div class="text-[11px] text-muted-foreground">
+                      Removes all group events, split bills, and members.
+                    </div>
+                  </div>
+                  <Show
+                    when={confirmDelete()}
+                    fallback={
+                      <button
+                        type="button"
+                        disabled={busy()}
+                        onClick={() => setConfirmDelete(true)}
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-destructive/35 text-destructive hover:bg-destructive/15 text-xs font-semibold shrink-0 disabled:opacity-50"
+                      >
+                        <Trash2 size={12} /> Delete Group
+                      </button>
+                    }
+                  >
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy()}
+                        onClick={() => setConfirmDelete(false)}
+                        class="px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium text-muted-foreground hover:text-foreground"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy()}
+                        onClick={() => void handleDeleteGroup()}
+                        class="px-3 py-1.5 rounded-lg bg-destructive text-destructive-foreground text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                      >
+                        {busy() ? 'Deleting...' : 'Confirm'}
+                      </button>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
             </>
           )}
         </Show>
