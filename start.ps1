@@ -3,7 +3,7 @@
 # ==============================================================================
 
 param(
-    [switch]$Background,
+    [switch]$Foreground,
     [int]$BackendPort = 8080,
     [int]$FrontendPort = 5173,
     [int]$LoggerPort = 9428,
@@ -80,7 +80,7 @@ function Find-VictoriaLogsExe {
 function Test-VictoriaLogsHealthy {
     param([int]$Port)
     try {
-        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -UseBasicParsing -TimeoutSec 1 -ErrorAction SilentlyContinue
+        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -UseBasicParsing -DisableKeepAlive -TimeoutSec 1 -ErrorAction SilentlyContinue
         return ($null -ne $resp -and $resp.StatusCode -eq 200)
     } catch {
         return $false
@@ -189,6 +189,12 @@ $backendOutLog  = Join-Path $logsDir "backend.out.log"
 $backendErrLog  = Join-Path $logsDir "backend.err.log"
 $frontendOutLog = Join-Path $logsDir "frontend.out.log"
 $frontendErrLog = Join-Path $logsDir "frontend.err.log"
+$shipperOutLog  = Join-Path $logsDir "shipper.out.log"
+$shipperErrLog  = Join-Path $logsDir "shipper.err.log"
+$vlInNull       = Join-Path $logsDir ".vl.stdin"
+$shipInNull     = Join-Path $logsDir ".ship.stdin"
+$backInNull     = Join-Path $logsDir ".back.stdin"
+$frontInNull    = Join-Path $logsDir ".front.stdin"
 $stopSentinel   = Join-Path $logsDir ".stop-shipper"
 $flushDoneFile  = Join-Path $logsDir ".shipper-flushed"
 $shipperCfgPath = Join-Path $logsDir "shipper.config.json"
@@ -196,7 +202,7 @@ $shipperCfgPath = Join-Path $logsDir "shipper.config.json"
 foreach ($stale in @($stopSentinel, $flushDoneFile)) {
     if (Test-Path $stale) { Remove-Item -Path $stale -Force -ErrorAction SilentlyContinue }
 }
-foreach ($logFile in @($backendOutLog, $backendErrLog, $frontendOutLog, $frontendErrLog)) {
+foreach ($logFile in @($backendOutLog, $backendErrLog, $frontendOutLog, $frontendErrLog, $shipperOutLog, $shipperErrLog, $vlInNull, $shipInNull, $backInNull, $frontInNull)) {
     [System.IO.File]::WriteAllText($logFile, "", $utf8NoBom)
 }
 
@@ -243,6 +249,7 @@ if (-not $SkipLogger) {
             -FilePath $vlExe `
             -ArgumentList $vlArgs `
             -WorkingDirectory $root `
+            -RedirectStandardInput $vlInNull `
             -RedirectStandardOutput $vlOutLog `
             -RedirectStandardError $vlErrLog `
             -WindowStyle Hidden `
@@ -285,8 +292,11 @@ if (-not $SkipLogger) {
         Write-Host "[2/3] Starting Windows Log Shipper -> http://127.0.0.1:$LoggerPort/insert/jsonline..." -ForegroundColor Cyan
         $shipProc = Start-Process `
             -FilePath "powershell.exe" `
-            -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$shipperScript`"", "-ConfigPath", "`"$shipperCfgPath`"", "-IngestUrl", "`"http://127.0.0.1:$LoggerPort/insert/jsonline?_stream_fields=app,service,host&_msg_field=message&_time_field=timestamp`"") `
+            -ArgumentList @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "`"$shipperScript`"", "-ConfigPath", "`"$shipperCfgPath`"", "-IngestUrl", "`"http://127.0.0.1:$LoggerPort/insert/jsonline?_stream_fields=app,service,host&_msg_field=message&_time_field=timestamp`"") `
             -WorkingDirectory $root `
+            -RedirectStandardInput $shipInNull `
+            -RedirectStandardOutput $shipperOutLog `
+            -RedirectStandardError $shipperErrLog `
             -WindowStyle Hidden `
             -PassThru
         $shipperPid = $shipProc.Id
@@ -332,6 +342,7 @@ try {
     $backProc = Start-Process `
         -FilePath $backendExe `
         -WorkingDirectory $backendDir `
+        -RedirectStandardInput $backInNull `
         -RedirectStandardOutput $backendOutLog `
         -RedirectStandardError $backendErrLog `
         -WindowStyle Hidden `
@@ -344,14 +355,30 @@ try {
     $env:APP__SERVER__FRONTEND_URL = $prevAppFrontendUrl
 }
 
-$frontProc = Start-Process `
-    -FilePath $npmExecutable `
-    -ArgumentList "run preview -- --port $FrontendPort --host" `
-    -WorkingDirectory $frontendDir `
-    -RedirectStandardOutput $frontendOutLog `
-    -RedirectStandardError $frontendErrLog `
-    -WindowStyle Hidden `
-    -PassThru
+# Invoke node.exe directly on vite.js when present so cmd.exe/pnpm.cmd does not wrap stdio handles or own PID
+$nodeCmd = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$viteBin = Join-Path $frontendDir "node_modules\vite\bin\vite.js"
+if ($nodeCmd -and (Test-Path $viteBin)) {
+    $frontProc = Start-Process `
+        -FilePath $nodeCmd.Source `
+        -ArgumentList @("`"$viteBin`"", "preview", "--port", "$FrontendPort", "--host") `
+        -WorkingDirectory $frontendDir `
+        -RedirectStandardInput $frontInNull `
+        -RedirectStandardOutput $frontendOutLog `
+        -RedirectStandardError $frontendErrLog `
+        -WindowStyle Hidden `
+        -PassThru
+} else {
+    $frontProc = Start-Process `
+        -FilePath $npmExecutable `
+        -ArgumentList "run preview -- --port $FrontendPort --host" `
+        -WorkingDirectory $frontendDir `
+        -RedirectStandardInput $frontInNull `
+        -RedirectStandardOutput $frontendOutLog `
+        -RedirectStandardError $frontendErrLog `
+        -WindowStyle Hidden `
+        -PassThru
+}
 
 Save-PidFile `
     -LoggerPid $loggerPid `
@@ -369,8 +396,8 @@ Save-PidFile `
 for ($i = 0; $i -lt 50; $i++) {
     Start-Sleep -Milliseconds 100
     try {
-        $backCheck = Invoke-WebRequest -Uri "http://127.0.0.1:$BackendPort/api/health" -UseBasicParsing -TimeoutSec 1 -ErrorAction SilentlyContinue
-        $frontCheck = Invoke-WebRequest -Uri "http://127.0.0.1:$FrontendPort" -UseBasicParsing -TimeoutSec 1 -ErrorAction SilentlyContinue
+        $backCheck = Invoke-WebRequest -Uri "http://127.0.0.1:$BackendPort/api/health" -UseBasicParsing -DisableKeepAlive -TimeoutSec 1 -ErrorAction SilentlyContinue
+        $frontCheck = Invoke-WebRequest -Uri "http://127.0.0.1:$FrontendPort" -UseBasicParsing -DisableKeepAlive -TimeoutSec 1 -ErrorAction SilentlyContinue
         if ($backCheck -and $backCheck.StatusCode -eq 200 -and $frontCheck -and $frontCheck.StatusCode -eq 200) { break }
     } catch {}
 }
@@ -419,8 +446,8 @@ if ($tsIp) {
 Write-Host "  PIDs    : Logger=$loggerPid | Shipper=$shipperPid | Backend=$($backProc.Id) | Frontend=$($frontProc.Id)" -ForegroundColor DarkGray
 Write-Host ""
 
-if ($Background) {
-    Write-Host "Running in background. Run .\stop.ps1 to stop apps cleanly and shut down VictoriaLogs last." -ForegroundColor Yellow
+if (-not $Foreground) {
+    Write-Host "Running in detached mode (default). Run .\stop.ps1 to stop apps cleanly and shut down VictoriaLogs last (pass -Foreground to attach logs)." -ForegroundColor Yellow
     exit 0
 }
 
