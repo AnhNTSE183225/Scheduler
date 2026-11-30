@@ -1,5 +1,7 @@
 use crate::error::AppError;
-use crate::models::bill::{BillItem, BillShare, CreateBillRequest, SetBillPaidRequest, SplitBill};
+use crate::models::bill::{
+    BillItem, BillShare, CreateBillRequest, SetBillCompletedRequest, SetBillPaidRequest, SplitBill,
+};
 use crate::models::state::StateMachineDTO;
 use crate::repositories::bill_repo::BillRepository;
 use crate::repositories::calendar_repo::CalendarRepository;
@@ -18,7 +20,9 @@ use std::collections::{HashMap, HashSet};
 fn redact_bill_for_viewer(mut bill: SplitBill, viewer_id: &str) -> SplitBill {
     if bill.creator_id != viewer_id {
         for s in &mut bill.shares {
-            s.paid = None;
+            if s.user_id != viewer_id {
+                s.paid = None;
+            }
         }
     }
     bill
@@ -232,6 +236,8 @@ pub async fn create_bill(
         items,
         shares,
         total_vnd,
+        completed: false,
+        completed_at: None,
         created_at: now_sec(),
     };
 
@@ -259,15 +265,34 @@ pub async fn set_bill_paid(
         .await?
         .ok_or_else(|| AppError::NotFound("Split bill not found".to_string()))?;
 
-    if bill.creator_id != session.user.id {
+    let target_user_id = payload
+        .user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&session.user.id)
+        .to_string();
+
+    let is_creator = bill.creator_id == session.user.id;
+    let is_self_participant =
+        target_user_id == session.user.id && bill.participant_ids.iter().any(|id| id == &session.user.id);
+
+    if !is_creator && !is_self_participant {
         return Err(AppError::Forbidden(
-            "Only the bill creator can update payment status".to_string(),
+            "You can only update your own payment status".to_string(),
+        ));
+    }
+
+    if bill.completed {
+        return Err(AppError::BadRequest(
+            "This bill is marked as completed. The owner must reopen it before modifying payment statuses."
+                .to_string(),
         ));
     }
 
     let mut found = false;
     for s in &mut bill.shares {
-        if s.user_id == payload.user_id {
+        if s.user_id == target_user_id {
             s.paid = Some(payload.paid);
             found = true;
             break;
@@ -278,6 +303,56 @@ pub async fn set_bill_paid(
     }
 
     state.bill_repo.update_shares(&bill.id, &bill.shares).await?;
+
+    let svc = state.reminder_svc.clone();
+    let bill_clone = bill.clone();
+    let actor_id = session.user.id.clone();
+    let actor_name = session.user.display_name.clone();
+    let target_uid = target_user_id.clone();
+    let paid = payload.paid;
+    tokio::spawn(async move {
+        svc.notify_bill_paid_updated(&bill_clone, &actor_id, &actor_name, &target_uid, paid)
+            .await;
+    });
+
+    Ok(Json(StateMachineDTO::active(json!({
+        "bill": redact_bill_for_viewer(bill, &session.user.id)
+    }))))
+}
+
+pub async fn set_bill_completed(
+    Path(bill_id): Path<String>,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(payload): Json<SetBillCompletedRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let session = require_session(&headers, &state).await?;
+    let mut bill = state
+        .bill_repo
+        .get_bill(&bill_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Split bill not found".to_string()))?;
+
+    if bill.creator_id != session.user.id {
+        return Err(AppError::Forbidden(
+            "Only the bill owner can complete or reopen this split bill".to_string(),
+        ));
+    }
+
+    let completed_at = if payload.completed { Some(now_sec()) } else { None };
+    state
+        .bill_repo
+        .set_completed(&bill.id, payload.completed, completed_at)
+        .await?;
+    bill.completed = payload.completed;
+    bill.completed_at = completed_at;
+
+    let svc = state.reminder_svc.clone();
+    let bill_clone = bill.clone();
+    tokio::spawn(async move {
+        svc.notify_bill_completed(&bill_clone, payload.completed).await;
+    });
+
     Ok(Json(StateMachineDTO::active(json!({ "bill": bill }))))
 }
 

@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { createBill, deleteBill, fetchBills, setBillPaid } from '@/api/bills';
+import { createBill, deleteBill, fetchBills, setBillCompleted, setBillPaid } from '@/api/bills';
 import type { CreateBillPayload, SplitBill } from '@/models/schedule';
 
 const [bills, setBills] = createSignal<SplitBill[]>([]);
@@ -38,6 +38,13 @@ export const billStore = {
     return updated;
   },
 
+  async toggleCompleted(billId: string, completed: boolean): Promise<SplitBill> {
+    const res = await setBillCompleted(billId, completed);
+    const updated = res.data.bill;
+    setBills((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+    return updated;
+  },
+
   async remove(billId: string): Promise<void> {
     await deleteBill(billId);
     setBills((prev) => prev.filter((b) => b.id !== billId));
@@ -52,5 +59,8 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pulseplan:calendar-deleted', (e: Event) => {
     const calId = (e as CustomEvent<string>).detail;
     if (calId) billStore.removeByCalendar(calId);
+  });
+  window.addEventListener('pulseplan:bills-updated', () => {
+    void billStore.load();
   });
 }

@@ -47,6 +47,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bills", get(bills::list_bills).post(bills::create_bill))
         .route("/api/bills/{bill_id}", get(bills::get_bill).delete(bills::delete_bill))
         .route("/api/bills/{bill_id}/paid", post(bills::set_bill_paid))
+        .route("/api/bills/{bill_id}/complete", post(bills::set_bill_completed))
         // Public Shareable Event Links (zero-friction RSVP & Push subscribe)
         .route("/api/public/events/{share_token}", get(public_events::get_public_event))
         .route("/api/public/events/{share_token}/respond", post(public_events::respond_public_event))

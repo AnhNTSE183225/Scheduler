@@ -27,6 +27,16 @@ export function setBillPaid(
   });
 }
 
+export function setBillCompleted(
+  billId: string,
+  completed: boolean,
+): Promise<StateMachineDTO<{ bill: SplitBill }>> {
+  return apiFetch<StateMachineDTO<{ bill: SplitBill }>>(`/bills/${encodeURIComponent(billId)}/complete`, {
+    method: 'POST',
+    body: JSON.stringify({ completed }),
+  });
+}
+
 export function deleteBill(billId: string): Promise<StateMachineDTO<{ deleted: boolean }>> {
   return apiFetch<StateMachineDTO<{ deleted: boolean }>>(`/bills/${encodeURIComponent(billId)}`, {
     method: 'DELETE',

@@ -45,6 +45,10 @@ pub struct SplitBill {
     pub shares: Vec<BillShare>,
     #[serde(rename = "totalVnd")]
     pub total_vnd: i64,
+    #[serde(default)]
+    pub completed: bool,
+    #[serde(default, rename = "completedAt", skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<f64>,
     #[serde(rename = "createdAt")]
     pub created_at: f64,
 }
@@ -71,7 +75,12 @@ pub struct CreateBillRequest {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SetBillPaidRequest {
-    #[serde(rename = "userId")]
-    pub user_id: String,
+    #[serde(default, rename = "userId")]
+    pub user_id: Option<String>,
     pub paid: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetBillCompletedRequest {
+    pub completed: bool,
 }

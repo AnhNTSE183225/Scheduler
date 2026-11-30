@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import {
   addDays,
   endOfMonth,
@@ -38,6 +38,10 @@ export function MobileScheduleTab(props: {
   const [viewSlideDir, setViewSlideDir] = createSignal<'left' | 'right' | null>(null);
   const [hiddenIds, setHiddenIds] = createSignal<string[]>([]);
   const [calSheetOpen, setCalSheetOpen] = createSignal(false);
+  const [monthPickerOpen, setMonthPickerOpen] = createSignal(false);
+  const [pickerYear, setPickerYear] = createSignal(new Date().getFullYear());
+  const [stripAnchorWeek, setStripAnchorWeek] = createSignal(startOfWeek(startOfDay(new Date())));
+  const [displayMonth, setDisplayMonth] = createSignal(startOfDay(new Date()));
   const [now, setNow] = createSignal(new Date());
 
   const switchView = (next: MobileView) => {
@@ -57,7 +61,10 @@ export function MobileScheduleTab(props: {
       : '';
 
   let agendaRef: HTMLDivElement | undefined;
+  let stripRef: HTMLDivElement | undefined;
   let didAutoScroll = false;
+  let scrollRaf = 0;
+  let ignoreScrollUntil = 0;
 
   onMount(() => {
     const timer = window.setInterval(() => {
@@ -67,8 +74,10 @@ export function MobileScheduleTab(props: {
       if (!document.hidden) setNow(new Date());
     };
     document.addEventListener('visibilitychange', onVis);
+    requestAnimationFrame(() => scrollStripToWeek(cursor(), false));
     onCleanup(() => {
       window.clearInterval(timer);
+      if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
       document.removeEventListener('visibilitychange', onVis);
     });
   });
@@ -78,10 +87,102 @@ export function MobileScheduleTab(props: {
     return scheduleStore.events().filter((e) => !hidden.includes(e.calendarId));
   });
 
-  const weekDays = createMemo(() => {
-    const start = startOfWeek(cursor());
-    return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  // 25 weeks (±12 weeks around anchor) so horizontal touch/wheel scrolling feels continuous
+  const stripDays = createMemo(() => {
+    const start = addDays(stripAnchorWeek(), -12 * 7);
+    return Array.from({ length: 25 * 7 }, (_, i) => addDays(start, i));
   });
+
+  const scrollStripToWeek = (targetDate: Date, smooth = true) => {
+    const days = stripDays();
+    const targetWeekStart = startOfWeek(startOfDay(targetDate));
+    const idx = days.findIndex((d) => isSameDay(d, targetWeekStart));
+    if (idx < 7 || idx > days.length - 14) {
+      setStripAnchorWeek(targetWeekStart);
+      requestAnimationFrame(() => scrollStripToWeek(targetDate, false));
+      return;
+    }
+    const el = stripRef;
+    if (!el || el.clientWidth <= 0) return;
+    const child = el.children[idx] as HTMLElement | undefined;
+    const left = child ? child.offsetLeft : idx * (el.clientWidth / 7);
+    ignoreScrollUntil = performance.now() + (smooth ? 450 : 100);
+    el.scrollTo({
+      left,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+  };
+
+  const handleStripScroll = () => {
+    if (performance.now() < ignoreScrollUntil) return;
+    if (scrollRaf) return;
+    scrollRaf = window.requestAnimationFrame(() => {
+      scrollRaf = 0;
+      const el = stripRef;
+      if (!el || el.clientWidth <= 0) return;
+      const colWidth = el.clientWidth / 7;
+      const days = stripDays();
+      const firstIdx = Math.max(0, Math.min(days.length - 1, Math.round(el.scrollLeft / colWidth)));
+      const visibleSlice = days.slice(firstIdx, Math.min(days.length, firstIdx + 7));
+      if (visibleSlice.length === 0) return;
+
+      // Pick the month with the most visible days in the current 7-day window
+      const counts = new Map<string, { count: number; sample: Date }>();
+      for (const d of visibleSlice) {
+        const key = `${d.getFullYear()}-${d.getMonth()}`;
+        const prev = counts.get(key);
+        if (prev) prev.count += 1;
+        else counts.set(key, { count: 1, sample: d });
+      }
+      let best: { count: number; sample: Date } | null = null;
+      for (const entry of counts.values()) {
+        if (!best || entry.count > best.count) best = entry;
+      }
+      if (best && !isSameMonth(best.sample, displayMonth())) {
+        setDisplayMonth(best.sample);
+      }
+    });
+  };
+
+  // Keep month label & strip aligned when cursor moves from Month view, Today, or Month picker
+  createEffect(
+    on(
+      cursor,
+      (cur) => {
+        setDisplayMonth(cur);
+        const days = stripDays();
+        const el = stripRef;
+        if (!el || el.clientWidth <= 0 || days.length === 0) return;
+        const colWidth = el.clientWidth / 7;
+        const idx = days.findIndex((d) => isSameDay(d, cur));
+        if (idx === -1 || idx < 7 || idx > days.length - 14) {
+          scrollStripToWeek(cur, false);
+          return;
+        }
+        const itemLeft = idx * colWidth;
+        const viewLeft = el.scrollLeft;
+        const viewRight = viewLeft + el.clientWidth;
+        if (itemLeft < viewLeft - 2 || itemLeft + colWidth > viewRight + 2) {
+          scrollStripToWeek(cur, true);
+        }
+      },
+      { defer: true },
+    ),
+  );
+
+  const selectDate = (d: Date) => {
+    const next = startOfDay(d);
+    ignoreScrollUntil = performance.now() + 200;
+    setCursor(next);
+    setDisplayMonth(next);
+  };
+
+  const goToday = () => {
+    const today = startOfDay(new Date());
+    setCursor(today);
+    setDisplayMonth(today);
+    scrollStripToWeek(today, true);
+  };
 
   const rangeStart = createMemo(() => {
     if (view() === 'month') return startOfWeek(startOfMonth(cursor()));
@@ -99,11 +200,23 @@ export function MobileScheduleTab(props: {
     expandEvents(visibleEvents(), rangeStart(), rangeEnd()),
   );
 
-  // For dot indicators on the 7-day strip & Month grid
-  const stripOccurrences = createMemo(() => {
-    const start = weekDays()[0];
-    const end = addDays(start, 7);
-    return expandEvents(visibleEvents(), start, end);
+  // O(1) lookup set of days that have events across the scrollable strip
+  const stripEventDays = createMemo(() => {
+    const days = stripDays();
+    const start = days[0];
+    const end = addDays(days[days.length - 1], 1);
+    const occs = expandEvents(visibleEvents(), start, end);
+    const set = new Set<string>();
+    for (const o of occs) {
+      let cur = startOfDay(o.start);
+      if (cur < start) cur = start;
+      const limit = o.end < end ? o.end : end;
+      while (cur < limit) {
+        set.add(format(cur, 'yyyy-MM-dd'));
+        cur = addDays(cur, 1);
+      }
+    }
+    return set;
   });
 
   const agendaGroups = createMemo(() => {
@@ -206,17 +319,58 @@ export function MobileScheduleTab(props: {
         </button>
       </div>
 
-      {/* 7-Day Strip */}
-      <div class="flex justify-between px-[18px] pt-2 shrink-0">
-        <For each={weekDays()}>
+      {/* Dynamic Month Subheader: Month Year ▾ + Today pill */}
+      <div class="flex items-center justify-between px-[22px] pt-1.5 pb-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            setPickerYear(displayMonth().getFullYear());
+            setMonthPickerOpen(true);
+          }}
+          class="flex items-center gap-1.5 text-[20px] leading-[26px] font-semibold tracking-tight text-foreground active:opacity-75 transition-opacity"
+        >
+          <span>{format(displayMonth(), 'MMMM yyyy')}</span>
+          <ChevronDown size={15} class="text-muted-foreground mt-0.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={goToday}
+          class={`h-8 px-3.5 rounded-full border text-xs font-semibold transition-all active:scale-95 ${
+            isToday(cursor())
+              ? 'border-border bg-card/40 text-muted-foreground'
+              : 'border-primary/40 bg-primary/10 text-primary'
+          }`}
+        >
+          Today
+        </button>
+      </div>
+
+      {/* Horizontally Scrollable Date Strip */}
+      <div
+        ref={stripRef}
+        onScroll={handleStripScroll}
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.deltaY !== 0) {
+            e.preventDefault();
+            e.currentTarget.scrollLeft += e.deltaY;
+          }
+        }}
+        class="relative flex overflow-x-auto no-scrollbar touch-pan-x snap-x snap-proximity mx-[18px] pt-2 shrink-0"
+      >
+        <For each={stripDays()}>
           {(d) => {
             const isSelected = () => isSameDay(d, cursor());
-            const hasEvents = () => stripOccurrences().some((o) => isOccurrenceOnDay(o, d));
+            const isMonthStart = d.getDate() === 1;
+            const dayKey = format(d, 'yyyy-MM-dd');
+            const hasEvents = () => stripEventDays().has(dayKey);
             return (
               <button
                 type="button"
-                onClick={() => setCursor(startOfDay(d))}
-                class="flex flex-col items-center gap-1.5 w-11"
+                onClick={() => selectDate(d)}
+                class={`w-[calc(100%/7)] shrink-0 snap-start flex flex-col items-center gap-1.5 ${
+                  isMonthStart ? 'border-l border-border/80' : ''
+                }`}
               >
                 <span
                   class={`text-[13px] ${
@@ -554,6 +708,75 @@ export function MobileScheduleTab(props: {
       >
         <Plus size={24} />
       </button>
+
+      {/* Month & Year Picker Bottom Sheet */}
+      <Show when={monthPickerOpen()}>
+        <div
+          class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end mobile-backdrop-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMonthPickerOpen(false);
+          }}
+        >
+          <div class="w-full rounded-t-[23.5px] bg-popover border-t border-border p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-4 mobile-sheet-up">
+            <div class="w-10 h-1 rounded-full bg-border mx-auto" />
+            <div class="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setPickerYear((y) => y - 1)}
+                aria-label="Previous year"
+                class="w-9 h-9 rounded-full border border-border grid place-items-center active:scale-95 transition-transform"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <span class="text-base font-bold tracking-tight">{pickerYear()}</span>
+              <button
+                type="button"
+                onClick={() => setPickerYear((y) => y + 1)}
+                aria-label="Next year"
+                class="w-9 h-9 rounded-full border border-border grid place-items-center active:scale-95 transition-transform"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <For each={['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']}>
+                {(label, idx) => {
+                  const isActiveMonth = () =>
+                    cursor().getFullYear() === pickerYear() && cursor().getMonth() === idx();
+                  const isCurrentMonth = () => {
+                    const t = new Date();
+                    return t.getFullYear() === pickerYear() && t.getMonth() === idx();
+                  };
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = new Date();
+                        const target =
+                          t.getFullYear() === pickerYear() && t.getMonth() === idx()
+                            ? startOfDay(t)
+                            : new Date(pickerYear(), idx(), 1);
+                        setCursor(target);
+                        setDisplayMonth(target);
+                        setMonthPickerOpen(false);
+                      }}
+                      class={`h-11 rounded-2xl text-sm font-semibold transition-colors ${
+                        isActiveMonth()
+                          ? 'bg-primary text-primary-foreground'
+                          : isCurrentMonth()
+                          ? 'border border-primary/50 text-primary bg-primary/5'
+                          : 'border border-border bg-card/50 text-foreground hover:bg-accent/60'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+          </div>
+        </div>
+      </Show>
 
       {/* Calendar Filter Bottom Sheet */}
       <Show when={calSheetOpen()}>

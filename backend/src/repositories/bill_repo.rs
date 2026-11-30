@@ -15,6 +15,12 @@ pub trait BillRepository: Send + Sync {
         bill_id: &str,
         shares: &[BillShare],
     ) -> impl Future<Output = Result<(), AppError>> + Send;
+    fn set_completed(
+        &self,
+        bill_id: &str,
+        completed: bool,
+        completed_at: Option<f64>,
+    ) -> impl Future<Output = Result<(), AppError>> + Send;
     fn delete_bill(&self, bill_id: &str) -> impl Future<Output = Result<(), AppError>> + Send;
 }
 
@@ -40,6 +46,9 @@ impl SqliteBillRepository {
         let shares: Vec<BillShare> = serde_json::from_str(&shares_json)
             .map_err(|e| AppError::Internal(format!("Corrupt shares_json: {e}")))?;
 
+        let completed_int: i64 = row.try_get("completed").unwrap_or(0);
+        let completed_at: Option<f64> = row.try_get("completed_at").ok().flatten();
+
         Ok(SplitBill {
             id: row.get("id"),
             calendar_id: row.get("calendar_id"),
@@ -52,6 +61,8 @@ impl SqliteBillRepository {
             items,
             shares,
             total_vnd: row.get("total_vnd"),
+            completed: completed_int == 1,
+            completed_at,
             created_at: row.get("created_at"),
         })
     }
@@ -71,9 +82,9 @@ impl BillRepository for SqliteBillRepository {
             INSERT INTO split_bills (
                 id, calendar_id, creator_id, creator_name, title,
                 bank_bin, bank_account_number, participant_ids_json,
-                items_json, shares_json, total_vnd, created_at
+                items_json, shares_json, total_vnd, completed, completed_at, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&bill.id)
@@ -87,6 +98,8 @@ impl BillRepository for SqliteBillRepository {
         .bind(&items_json)
         .bind(&shares_json)
         .bind(bill.total_vnd)
+        .bind(if bill.completed { 1_i64 } else { 0_i64 })
+        .bind(bill.completed_at)
         .bind(bill.created_at)
         .execute(&self.pool)
         .await?;
@@ -99,7 +112,7 @@ impl BillRepository for SqliteBillRepository {
             r#"
             SELECT id, calendar_id, creator_id, creator_name, title,
                    bank_bin, bank_account_number, participant_ids_json,
-                   items_json, shares_json, total_vnd, created_at
+                   items_json, shares_json, total_vnd, completed, completed_at, created_at
             FROM split_bills
             WHERE id = ?
             LIMIT 1
@@ -117,7 +130,7 @@ impl BillRepository for SqliteBillRepository {
             r#"
             SELECT id, calendar_id, creator_id, creator_name, title,
                    bank_bin, bank_account_number, participant_ids_json,
-                   items_json, shares_json, total_vnd, created_at
+                   items_json, shares_json, total_vnd, completed, completed_at, created_at
             FROM split_bills
             WHERE creator_id = ?
                OR EXISTS (
@@ -145,6 +158,21 @@ impl BillRepository for SqliteBillRepository {
             serde_json::to_string(shares).map_err(|e| AppError::Internal(e.to_string()))?;
         sqlx::query("UPDATE split_bills SET shares_json = ? WHERE id = ?")
             .bind(&shares_json)
+            .bind(bill_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn set_completed(
+        &self,
+        bill_id: &str,
+        completed: bool,
+        completed_at: Option<f64>,
+    ) -> Result<(), AppError> {
+        sqlx::query("UPDATE split_bills SET completed = ?, completed_at = ? WHERE id = ?")
+            .bind(if completed { 1_i64 } else { 0_i64 })
+            .bind(completed_at)
             .bind(bill_id)
             .execute(&self.pool)
             .await?;

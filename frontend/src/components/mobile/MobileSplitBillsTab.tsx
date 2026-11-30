@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-solid';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { SlidingSegmentedControl } from '@/components/ui/SlidingSegmentedControl';
 import { AvatarBadge } from '@/components/schedule/AvatarBadge';
 import {
   buildVietQrDeeplink,
@@ -49,6 +51,7 @@ export function MobileSplitBillsTab(props: {
     Boolean(user()?.bankBin?.trim() && user()?.bankAccountNumber?.trim());
 
   const [filterCalId, setFilterCalId] = createSignal<string>('all');
+  const [billTab, setBillTab] = createSignal<'active' | 'history'>('active');
   const [groupSheetOpen, setGroupSheetOpen] = createSignal(false);
   const [selectedBillId, setSelectedBillId] = createSignal<string | null>(props.initialBillId ?? null);
   const [creating, setCreating] = createSignal(false);
@@ -74,6 +77,7 @@ export function MobileSplitBillsTab(props: {
   const [qrError, setQrError] = createSignal('');
   const [copiedAcc, setCopiedAcc] = createSignal(false);
   const [busyId, setBusyId] = createSignal<string | null>(null);
+  const [completing, setCompleting] = createSignal(false);
   const [confirmDelete, setConfirmDelete] = createSignal(false);
 
   onMount(() => {
@@ -103,16 +107,22 @@ export function MobileSplitBillsTab(props: {
     return f === 'all' ? billStore.bills() : billStore.bills().filter((b) => b.calendarId === f);
   });
 
-  // Total owed across unpaid non-creator bills
+  const activeBills = createMemo(() => filteredBills().filter((b) => !b.completed));
+  const historyBills = createMemo(() => filteredBills().filter((b) => b.completed));
+  const displayedBills = createMemo(() =>
+    billTab() === 'active' ? activeBills() : historyBills(),
+  );
+
+  // Total owed across active, unpaid non-creator bills
   const totalOwedSummary = createMemo(() => {
     const uid = user()?.id;
     if (!uid) return { total: 0, firstUnpaidBill: undefined as SplitBill | undefined };
     let total = 0;
     let firstUnpaidBill: SplitBill | undefined;
-    for (const b of filteredBills()) {
+    for (const b of activeBills()) {
       if (b.creatorId === uid) continue;
       const my = b.shares.find((s) => s.userId === uid);
-      if (my && my.amountVnd > 0) {
+      if (my && !my.paid && my.amountVnd > 0) {
         total += my.amountVnd;
         if (!firstUnpaidBill) firstUnpaidBill = b;
       }
@@ -301,10 +311,19 @@ export function MobileSplitBillsTab(props: {
           </Show>
         </div>
 
-        {/* Active Group Bills */}
-        <div class="px-3 pt-1 text-[14.5px] font-medium text-muted-foreground">
-          Active Group Bills ({filteredBills().length})
-        </div>
+        {/* Active | History Tabs */}
+        <SlidingSegmentedControl
+          value={billTab()}
+          onChange={setBillTab}
+          ariaLabel="Split bill status filter"
+          className="mobile-view-pill w-full !flex !p-1 !rounded-full !border-border !bg-card/40 !gap-0"
+          indicatorClassName="!top-1 !bottom-1 !rounded-full !bg-primary !shadow-sm"
+          buttonClassName="flex-1 h-9 !rounded-full !text-xs !font-medium"
+          options={[
+            { value: 'active', label: `Active (${activeBills().length})` },
+            { value: 'history', label: `History (${historyBills().length})` },
+          ]}
+        />
 
         <Show when={billStore.loading()}>
           <div class="py-8 flex items-center justify-center gap-2 text-xs text-muted-foreground">
@@ -312,13 +331,18 @@ export function MobileSplitBillsTab(props: {
           </div>
         </Show>
 
-        <Show when={!billStore.loading() && filteredBills().length === 0}>
+        <Show when={!billStore.loading() && displayedBills().length === 0}>
           <div class="rounded-[23.5px] border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-            No split bills yet. Tap <strong>+ New Split Bill</strong> below.
+            <Show
+              when={billTab() === 'active'}
+              fallback={<>No completed split bills in history yet.</>}
+            >
+              No active split bills. Tap <strong>+ New Split Bill</strong> below.
+            </Show>
           </div>
         </Show>
 
-        <For each={filteredBills()}>
+        <For each={displayedBills()}>
           {(b) => {
             const isCreator = () => b.creatorId === user()?.id;
             const my = () => b.shares.find((s) => s.userId === user()?.id);
@@ -334,7 +358,19 @@ export function MobileSplitBillsTab(props: {
                 class="w-full text-left rounded-[23.5px] border border-border bg-card/60 pt-4 px-[21.5px] pb-5 flex items-center gap-4"
               >
                 <div class="flex-1 min-w-0">
-                  <div class="text-[20px] leading-[25px] font-bold truncate">{b.title}</div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[20px] leading-[25px] font-bold truncate">{b.title}</span>
+                    <Show when={b.completed}>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                        Completed
+                      </span>
+                    </Show>
+                    <Show when={!b.completed && !isCreator() && my()?.paid}>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/15 text-primary border border-primary/30">
+                        Paid
+                      </span>
+                    </Show>
+                  </div>
                   <div class="mt-1.5 text-xs text-muted-foreground truncate">
                     {calNameForId(b.calendarId)} · {isCreator() ? 'Created by you' : `By ${b.creatorName}`}
                   </div>
@@ -476,10 +512,63 @@ export function MobileSplitBillsTab(props: {
                 </div>
 
                 <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-[18px] pb-[max(24px,env(safe-area-inset-bottom))] space-y-4">
-                  {/* Recipient View: Flattened Amount + Open Banking App + Breakdown + QR */}
+                  <Show when={bill().completed}>
+                    <div class="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 flex items-center justify-between gap-2 text-xs font-medium text-emerald-300">
+                      <span class="inline-flex items-center gap-1.5">
+                        <Check size={14} /> Completed
+                        <Show when={bill().completedAt}>
+                          <span class="text-emerald-300/80">
+                            · {new Date(bill().completedAt! * 1000).toLocaleDateString()}
+                          </span>
+                        </Show>
+                      </span>
+                      <span class="inline-flex items-center gap-1 text-[11px] text-emerald-300/80">
+                        <Clock size={12} /> Archived
+                      </span>
+                    </div>
+                  </Show>
+
+                  {/* Recipient View: Flattened Amount + Self-Mark Paid + Open Banking App + Breakdown + QR */}
                   <Show when={!isCreator() && my()}>
                     {(m) => (
                       <>
+                        <div class="rounded-[23.5px] border border-border bg-card/60 px-5 py-4 flex items-center justify-between gap-3">
+                          <div class="min-w-0">
+                            <div class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                              Your Payment Status
+                            </div>
+                            <div class="text-xs text-muted-foreground mt-0.5">
+                              {bill().completed
+                                ? 'This bill has been completed by the owner.'
+                                : m().paid
+                                ? `${bill().creatorName} is notified that you paid.`
+                                : `Tap when you've paid to notify ${bill().creatorName}.`}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyId() === user()?.id || bill().completed}
+                            onClick={async () => {
+                              const uid = user()?.id;
+                              if (!uid) return;
+                              setBusyId(uid);
+                              try {
+                                await billStore.togglePaid(bill().id, uid, !m().paid);
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            class={`h-10 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border shrink-0 disabled:opacity-60 ${
+                              m().paid
+                                ? 'border-primary/40 bg-primary/15 text-primary'
+                                : 'border-primary bg-primary text-primary-foreground'
+                            }`}
+                          >
+                            <Check size={13} />
+                            {m().paid ? 'Paid' : 'Mark as Paid'}
+                          </button>
+                        </div>
+
                         <Show when={m().amountVnd > 0}>
                           <div class="rounded-[23.5px] border border-primary/35 bg-primary/5 p-5 space-y-4">
                             <div class="flex items-center justify-between gap-2">
@@ -650,8 +739,13 @@ export function MobileSplitBillsTab(props: {
                     </div>
 
                     <div class="rounded-[23.5px] border border-border bg-card/60 p-5 space-y-3">
-                      <div class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                        Payment Status (Only visible to you)
+                      <div class="flex items-center justify-between gap-2">
+                        <div class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                          Payment Status (Only visible to you)
+                        </div>
+                        <Show when={bill().completed}>
+                          <span class="text-[11px] text-muted-foreground">Locked (reopen to edit)</span>
+                        </Show>
                       </div>
                       <For each={bill().shares.filter((s) => s.userId !== bill().creatorId)}>
                         {(s) => (
@@ -662,7 +756,7 @@ export function MobileSplitBillsTab(props: {
                             </div>
                             <button
                               type="button"
-                              disabled={busyId() === s.userId}
+                              disabled={busyId() === s.userId || bill().completed}
                               onClick={async () => {
                                 setBusyId(s.userId);
                                 try {
@@ -671,7 +765,7 @@ export function MobileSplitBillsTab(props: {
                                   setBusyId(null);
                                 }
                               }}
-                              class={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border ${
+                              class={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border disabled:opacity-60 ${
                                 s.paid
                                   ? 'border-primary/40 bg-primary/15 text-primary'
                                   : 'border-border bg-card/80 text-muted-foreground'
@@ -684,7 +778,32 @@ export function MobileSplitBillsTab(props: {
                       </For>
                     </div>
 
-                    <div class="flex justify-end">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={completing()}
+                        onClick={async () => {
+                          setCompleting(true);
+                          try {
+                            await billStore.toggleCompleted(bill().id, !bill().completed);
+                          } finally {
+                            setCompleting(false);
+                          }
+                        }}
+                        class={`h-10 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 ${
+                          bill().completed
+                            ? 'border border-border bg-card/80 text-foreground'
+                            : 'bg-primary text-primary-foreground'
+                        }`}
+                      >
+                        <Check size={13} />
+                        {completing()
+                          ? 'Saving...'
+                          : bill().completed
+                          ? 'Reopen Bill'
+                          : 'Mark Completed'}
+                      </button>
+
                       <Show
                         when={confirmDelete()}
                         fallback={

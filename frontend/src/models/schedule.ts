@@ -53,6 +53,8 @@ export interface SplitBill {
   items: BillItem[];
   shares: BillShare[];
   totalVnd: number;
+  completed: boolean;
+  completedAt?: number | null;
   createdAt: number;
 }
 
@@ -154,7 +156,9 @@ export interface SseNotificationEvent {
     | 'reminder'
     | 'member_joined'
     | 'member_removed'
-    | 'calendar_deleted';
+    | 'calendar_deleted'
+    | 'bill_created'
+    | 'bill_updated';
   calendarId: string;
   eventId: string;
   title?: string;

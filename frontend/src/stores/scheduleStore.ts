@@ -156,6 +156,12 @@ export const scheduleStore = {
             }
             return;
           }
+          if (msg.kind === 'bill_created' || msg.kind === 'bill_updated') {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('pulseplan:bills-updated'));
+            }
+            return;
+          }
           if (msg.kind === 'reminder' && msg.title) {
             showToast(`${msg.title}${msg.message ? ` — ${msg.message}` : ''}`);
           }

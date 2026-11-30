@@ -144,6 +144,8 @@ pub async fn init_pool(database_url: &str) -> Result<SqlitePool, sqlx::Error> {
             items_json TEXT NOT NULL,
             shares_json TEXT NOT NULL,
             total_vnd INTEGER NOT NULL,
+            completed INTEGER NOT NULL DEFAULT 0,
+            completed_at REAL,
             created_at REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_split_bills_calendar ON split_bills(calendar_id);
@@ -157,6 +159,8 @@ pub async fn init_pool(database_url: &str) -> Result<SqlitePool, sqlx::Error> {
     for stmt in [
         "ALTER TABLE users ADD COLUMN bank_bin TEXT",
         "ALTER TABLE users ADD COLUMN bank_account_number TEXT",
+        "ALTER TABLE split_bills ADD COLUMN completed INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE split_bills ADD COLUMN completed_at REAL",
     ] {
         let _ = sqlx::query(stmt).execute(&pool).await;
     }

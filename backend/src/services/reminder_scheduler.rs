@@ -268,6 +268,91 @@ where
         }
     }
 
+    pub async fn notify_bill_paid_updated(
+        &self,
+        bill: &SplitBill,
+        actor_id: &str,
+        actor_name: &str,
+        target_user_id: &str,
+        paid: bool,
+    ) {
+        self.sse_svc.broadcast(SseNotificationEvent {
+            kind: "bill_updated".to_string(),
+            calendar_id: bill.calendar_id.clone(),
+            event_id: bill.id.clone(),
+            title: Some(bill.title.clone()),
+            message: Some(if paid {
+                format!("{actor_name} updated payment status to paid")
+            } else {
+                format!("{actor_name} updated payment status to unpaid")
+            }),
+            timestamp: now_sec(),
+        });
+
+        let (notify_user_id, body) = if actor_id == bill.creator_id && target_user_id != bill.creator_id {
+            // Owner updated a participant's payment status -> notify that participant
+            let msg = if paid {
+                format!("{} marked your share as paid", bill.creator_name)
+            } else {
+                format!("{} marked your share as unpaid", bill.creator_name)
+            };
+            (target_user_id, msg)
+        } else if actor_id == target_user_id && actor_id != bill.creator_id {
+            // Participant updated their own payment status -> notify bill owner
+            let share_amt = bill
+                .shares
+                .iter()
+                .find(|s| s.user_id == target_user_id)
+                .map(|s| s.amount_vnd)
+                .unwrap_or(0);
+            let msg = if paid {
+                format!("{actor_name} marked their share ({share_amt} VND) as paid")
+            } else {
+                format!("{actor_name} marked their share as unpaid")
+            };
+            (bill.creator_id.as_str(), msg)
+        } else {
+            return;
+        };
+
+        let Ok(subs) = self
+            .push_repo
+            .list_subscriptions_for_users(&[notify_user_id.to_string()])
+            .await
+        else {
+            return;
+        };
+        if subs.is_empty() {
+            return;
+        }
+
+        let payload = PushPayload {
+            title: format!("Split Bill: {}", bill.title),
+            body,
+            url: format!("{}/?bill={}", self.frontend_url, bill.id),
+            tag: format!("bill-paid-{}-{}", bill.id, target_user_id),
+        };
+        let sent = self.push_svc.dispatch_to_subscriptions(&subs, &payload).await;
+        if sent > 0 {
+            info!(bill_id = %bill.id, notify_user_id = %notify_user_id, paid, sent, "Dispatched bill payment status Web Push");
+        }
+    }
+
+    pub async fn notify_bill_completed(&self, bill: &SplitBill, completed: bool) {
+        self.sse_svc.broadcast(SseNotificationEvent {
+            kind: "bill_updated".to_string(),
+            calendar_id: bill.calendar_id.clone(),
+            event_id: bill.id.clone(),
+            title: Some(bill.title.clone()),
+            message: Some(if completed {
+                "Bill marked as completed".to_string()
+            } else {
+                "Bill reopened".to_string()
+            }),
+            timestamp: now_sec(),
+        });
+    }
+
     async fn check_upcoming_reminders(self: &Arc<Self>) -> Result<(), String> {
         let events = self
             .event_repo
