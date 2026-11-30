@@ -17,6 +17,8 @@ const keepAliveAgent = new http.Agent({
   timeout: 30000,
 });
 
+const apiTarget = process.env.VITE_API_TARGET || "http://127.0.0.1:8080";
+
 export default defineConfig({
   plugins: [tailwindcss(), solidPlugin()],
   resolve: {
@@ -30,7 +32,7 @@ export default defineConfig({
     allowedHosts,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8080",
+        target: apiTarget,
         changeOrigin: true,
         agent: keepAliveAgent,
       },
@@ -42,7 +44,7 @@ export default defineConfig({
     allowedHosts,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8080",
+        target: apiTarget,
         changeOrigin: true,
         agent: keepAliveAgent,
       },
