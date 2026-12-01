@@ -55,19 +55,20 @@ export function App() {
     setPathname('/');
   };
 
-  const showMobileApp = () =>
-    isMobile() &&
+  const isReadyApp = () =>
     Boolean(authStore.user()) &&
     notificationStore.initialized() &&
     notificationStore.installMode() === 'standalone' &&
-    notificationStore.status() === 'active' &&
-    !publicShareToken();
+    notificationStore.status() === 'active';
+
+  const showMobileApp = () => isMobile() && isReadyApp() && !publicShareToken();
+  const showDesktopHeader = () => isReadyApp() && !showMobileApp();
 
   return (
     <div class="app-shell">
       <div class="ambient-glow" />
 
-      <Show when={!showMobileApp()}>
+      <Show when={showDesktopHeader()}>
         <header class="app-header">
         <a
           href="/"
