@@ -67,12 +67,33 @@ if (typeof window !== 'undefined') {
 }
 
 function keysMatch(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
-  if (!a || a.byteLength !== b.byteLength) return false;
+  if (!a) return true; // Older browsers omit sub.options.applicationServerKey; keep existing sub.
+  if (a.byteLength !== b.byteLength) return false;
   const viewA = new Uint8Array(a);
   for (let i = 0; i < b.byteLength; i++) {
     if (viewA[i] !== b[i]) return false;
   }
   return true;
+}
+
+function arrayBufferToBase64Url(buf: ArrayBuffer | null): string | undefined {
+  if (!buf) return undefined;
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function formatPushError(step: string, err: unknown): string {
+  if (err && typeof err === 'object') {
+    const name = 'name' in err && typeof err.name === 'string' ? err.name : '';
+    const msg = 'message' in err && typeof err.message === 'string' ? err.message : '';
+    if (name && msg) return `${step}: ${name} — ${msg}`;
+    if (msg) return `${step}: ${msg}`;
+  }
+  return `${step}: Could not enable push`;
 }
 
 function transitionTo(next: EntityStatus, reason: string) {
@@ -89,8 +110,17 @@ async function ensurePushSubscription(publicShareToken?: string): Promise<void> 
     throw new Error('Service Worker failed to activate. Reload the page and try again.');
   }
 
-  const { publicKey } = await fetchVapidPublicKey();
+  let publicKey: string;
+  try {
+    ({ publicKey } = await fetchVapidPublicKey());
+  } catch (err) {
+    throw new Error(formatPushError('Server key check failed', err));
+  }
   const appServerKey = urlBase64ToUint8Array(publicKey);
+  const keyBuffer = appServerKey.buffer.slice(
+    appServerKey.byteOffset,
+    appServerKey.byteOffset + appServerKey.byteLength,
+  ) as ArrayBuffer;
 
   let sub = await withTimeout(
     reg.pushManager.getSubscription(),
@@ -102,22 +132,60 @@ async function ensurePushSubscription(publicShareToken?: string): Promise<void> 
     sub = null;
   }
   if (!sub) {
-    sub = await withTimeout(
-      reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey as BufferSource,
-      }),
-      15000,
-      'Push service timed out while registering this device.',
-    );
+    const trySubscribe = async () => {
+      const readyReg = await withTimeout(
+        navigator.serviceWorker.ready,
+        5000,
+        'Service Worker not ready for push subscription.',
+      );
+      return withTimeout(
+        readyReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: keyBuffer,
+        }),
+        15000,
+        'Push service timed out while registering this device.',
+      );
+    };
+
+    try {
+      sub = await trySubscribe();
+    } catch (firstErr) {
+      const errName =
+        firstErr && typeof firstErr === 'object' && 'name' in firstErr
+          ? String(firstErr.name)
+          : '';
+      if (errName === 'InvalidStateError' || errName === 'AbortError') {
+        await new Promise((r) => window.setTimeout(r, 400));
+        try {
+          sub = await trySubscribe();
+        } catch (retryErr) {
+          throw new Error(formatPushError('Browser push registration failed', retryErr));
+        }
+      } else {
+        throw new Error(formatPushError('Browser push registration failed', firstErr));
+      }
+    }
   }
 
-  const json = sub.toJSON();
-  if (publicShareToken) {
-    await postPublicPushSubscribe(publicShareToken, json);
-  } else {
-    await postPushSubscribe(json);
-    syncedThisSession = true;
+  const rawJson = sub.toJSON();
+  const p256dh = rawJson.keys?.p256dh || arrayBufferToBase64Url(sub.getKey('p256dh'));
+  const auth = rawJson.keys?.auth || arrayBufferToBase64Url(sub.getKey('auth'));
+  const json: PushSubscriptionJSON = {
+    ...rawJson,
+    endpoint: rawJson.endpoint || sub.endpoint,
+    ...(p256dh && auth ? { keys: { p256dh, auth } } : {}),
+  };
+
+  try {
+    if (publicShareToken) {
+      await postPublicPushSubscribe(publicShareToken, json);
+    } else {
+      await postPushSubscribe(json);
+      syncedThisSession = true;
+    }
+  } catch (err) {
+    throw new Error(formatPushError('Saving device subscription failed', err));
   }
 
   writeFlag(PUSH_OPTED_IN_KEY, true);

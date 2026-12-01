@@ -152,7 +152,7 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
   try {
     const existing = await navigator.serviceWorker.getRegistration('/');
-    if (existing?.active) {
+    if (existing?.active?.state === 'activated') {
       // Trigger update check non-blocking without delaying cold-start push detection.
       void existing.update().catch(() => {});
       return existing;

@@ -31,6 +31,7 @@ const ALLOWED_PUSH_HOST_SUFFIXES: &[&str] = &[
     "push.apple.com",
     "web.push.apple.com",
     "notify.windows.com",
+    "push.samsungosp.com",
 ];
 
 pub fn validate_push_endpoint(endpoint: &str) -> Result<(), AppError> {
@@ -285,6 +286,7 @@ mod tests {
         assert!(validate_push_endpoint("https://fcm.googleapis.com/fcm/send/abc123").is_ok());
         assert!(validate_push_endpoint("https://web.push.apple.com/Q12345").is_ok());
         assert!(validate_push_endpoint("https://wns2-bn3p.notify.windows.com/w/?token=1").is_ok());
+        assert!(validate_push_endpoint("https://ap1.push.samsungosp.com/v1/send/xyz").is_ok());
 
         assert!(validate_push_endpoint("http://fcm.googleapis.com/fcm/send/abc").is_err());
         assert!(validate_push_endpoint("https://127.0.0.1:8080/api/health").is_err());
