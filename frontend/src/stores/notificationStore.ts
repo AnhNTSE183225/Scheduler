@@ -1,4 +1,5 @@
 import { createSignal, untrack } from 'solid-js';
+import { getStoredToken } from '@/api/client';
 import {
   fetchVapidPublicKey,
   postPublicPushSubscribe,
@@ -17,6 +18,25 @@ import {
 } from '@/lib/pwa';
 import type { EntityStatus } from '@/models/schedule';
 
+const PUSH_OPTED_IN_KEY = 'pulseplan_push_opted_in';
+const PUSH_DEFERRED_KEY = 'pulseplan_push_deferred';
+
+function readFlag(key: string): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeFlag(key: string, on: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (on) localStorage.setItem(key, '1');
+    else localStorage.removeItem(key);
+  } catch {}
+}
+
 const [status, setStatus] = createSignal<EntityStatus>('idle');
 const [permission, setPermission] = createSignal<NotificationPermission>(
   typeof Notification !== 'undefined' ? Notification.permission : 'default',
@@ -25,9 +45,13 @@ const [installMode, setInstallMode] = createSignal<PlatformInstallMode>(detectIn
 const [deferredPrompt, setDeferredPrompt] = createSignal<BeforeInstallPromptEvent | null>(null);
 const [appInstalledInTab, setAppInstalledInTab] = createSignal(false);
 const [installedOnDevice, setInstalledOnDevice] = createSignal(false);
+const [bypassed, setBypassed] = createSignal(readFlag(PUSH_DEFERRED_KEY));
 const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
 const [feedbackMsg, setFeedbackMsg] = createSignal<string | null>(null);
 const [initialized, setInitialized] = createSignal(false);
+
+let syncedThisSession = false;
+let syncInFlight: Promise<void> | null = null;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -59,6 +83,48 @@ function transitionTo(next: EntityStatus, reason: string) {
   }
 }
 
+async function ensurePushSubscription(publicShareToken?: string): Promise<void> {
+  const reg = await registerServiceWorker();
+  if (!reg) {
+    throw new Error('Service Worker failed to activate. Reload the page and try again.');
+  }
+
+  const { publicKey } = await fetchVapidPublicKey();
+  const appServerKey = urlBase64ToUint8Array(publicKey);
+
+  let sub = await withTimeout(
+    reg.pushManager.getSubscription(),
+    8000,
+    'Timed out reading browser push subscription.',
+  );
+  if (sub && !keysMatch(sub.options?.applicationServerKey, appServerKey)) {
+    await sub.unsubscribe().catch(() => false);
+    sub = null;
+  }
+  if (!sub) {
+    sub = await withTimeout(
+      reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey as BufferSource,
+      }),
+      15000,
+      'Push service timed out while registering this device.',
+    );
+  }
+
+  const json = sub.toJSON();
+  if (publicShareToken) {
+    await postPublicPushSubscribe(publicShareToken, json);
+  } else {
+    await postPushSubscribe(json);
+    syncedThisSession = true;
+  }
+
+  writeFlag(PUSH_OPTED_IN_KEY, true);
+  writeFlag(PUSH_DEFERRED_KEY, false);
+  setBypassed(false);
+}
+
 export const notificationStore = {
   status,
   permission,
@@ -66,6 +132,7 @@ export const notificationStore = {
   initialized,
   appInstalledInTab,
   installedOnDevice,
+  bypassed,
   canInstallPrompt: () => deferredPrompt() !== null,
   errorMsg,
   feedbackMsg,
@@ -80,12 +147,44 @@ export const notificationStore = {
     }
 
     if (typeof Notification === 'undefined' || !('PushManager' in window)) {
+      if (readFlag(PUSH_DEFERRED_KEY)) {
+        setBypassed(true);
+      }
       transitionTo('paused', 'Push API unavailable in current browser context');
       setInitialized(true);
       return;
     }
 
-    setPermission(Notification.permission);
+    const perm = Notification.permission;
+    setPermission(perm);
+
+    if (perm !== 'granted') {
+      writeFlag(PUSH_OPTED_IN_KEY, false);
+      if (perm === 'denied' && readFlag(PUSH_DEFERRED_KEY)) {
+        setBypassed(true);
+      }
+      transitionTo(perm === 'denied' ? 'paused' : 'idle', `Notification permission is ${perm}`);
+      setInitialized(true);
+      return;
+    }
+
+    // User already granted OS notification permission and completed/deferred setup:
+    // never block cold app open behind the notification prompt again.
+    if (readFlag(PUSH_OPTED_IN_KEY)) {
+      transitionTo('active', 'Previously granted push opt-in restored');
+      setInitialized(true);
+      if (getStoredToken()) {
+        void notificationStore.syncWithBackend();
+      }
+      return;
+    }
+    if (readFlag(PUSH_DEFERRED_KEY)) {
+      setBypassed(true);
+      transitionTo('paused', 'Push setup previously deferred');
+      setInitialized(true);
+      return;
+    }
+
     try {
       const reg = await registerServiceWorker();
       if (!reg) {
@@ -95,19 +194,56 @@ export const notificationStore = {
 
       const existing = await withTimeout(
         reg.pushManager.getSubscription(),
-        4000,
+        8000,
         'Timed out checking existing push subscription',
       );
-      if (existing && Notification.permission === 'granted') {
+      if (existing) {
+        writeFlag(PUSH_OPTED_IN_KEY, true);
         transitionTo('active', 'Existing Web Push subscription detected');
+        if (getStoredToken()) {
+          void notificationStore.syncWithBackend();
+        }
+        return;
+      }
+
+      // Permission is already granted but subscription is missing (e.g. cold cache/reinstall):
+      // silently restore subscription without forcing the user back through SetupGate.
+      if (getStoredToken()) {
+        await ensurePushSubscription();
+        transitionTo('active', 'Silently restored Web Push subscription');
       } else {
-        transitionTo('idle', 'Ready for user opt-in');
+        transitionTo('idle', 'Permission granted; awaiting account session to register push');
       }
     } catch {
       transitionTo('idle', 'Ready for user opt-in');
     } finally {
       setInitialized(true);
     }
+  },
+
+  async syncWithBackend() {
+    if (syncedThisSession || syncInFlight) return syncInFlight ?? undefined;
+    if (typeof Notification === 'undefined' || !('PushManager' in window)) return;
+    if (Notification.permission !== 'granted' || !getStoredToken()) return;
+
+    syncInFlight = (async () => {
+      try {
+        await ensurePushSubscription();
+        transitionTo('active', 'Web Push subscription synced with server');
+      } catch (err) {
+        console.warn('[Push] Background sync failed:', err);
+      } finally {
+        syncInFlight = null;
+      }
+    })();
+
+    return syncInFlight;
+  },
+
+  continueWithoutPush() {
+    writeFlag(PUSH_DEFERRED_KEY, true);
+    setBypassed(true);
+    setErrorMsg(null);
   },
 
   async promptInstall() {
@@ -136,6 +272,7 @@ export const notificationStore = {
       }
 
       if (Notification.permission === 'denied') {
+        setPermission('denied');
         transitionTo('paused', 'Permission previously denied');
         setErrorMsg('Notifications are blocked for this site. Re-enable them in your browser site settings.');
         return;
@@ -156,40 +293,7 @@ export const notificationStore = {
         }
       }
 
-      const reg = await registerServiceWorker();
-      if (!reg) {
-        throw new Error('Service Worker failed to activate. Reload the page and try again.');
-      }
-
-      const { publicKey } = await fetchVapidPublicKey();
-      const appServerKey = urlBase64ToUint8Array(publicKey);
-
-      let sub = await withTimeout(
-        reg.pushManager.getSubscription(),
-        5000,
-        'Timed out reading browser push subscription.',
-      );
-      if (sub && !keysMatch(sub.options?.applicationServerKey, appServerKey)) {
-        await sub.unsubscribe().catch(() => false);
-        sub = null;
-      }
-      if (!sub) {
-        sub = await withTimeout(
-          reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: appServerKey as BufferSource,
-          }),
-          10000,
-          'Push service timed out while registering this browser.',
-        );
-      }
-
-      const json = sub.toJSON();
-      if (publicShareToken) {
-        await postPublicPushSubscribe(publicShareToken, json);
-      } else {
-        await postPushSubscribe(json);
-      }
+      await ensurePushSubscription(publicShareToken);
 
       transitionTo('active', 'Web Push subscription saved');
       setFeedbackMsg('Push reminders enabled on this device!');
@@ -208,6 +312,10 @@ export const notificationStore = {
         await postPushUnsubscribe(sub.endpoint);
         await sub.unsubscribe();
       }
+      writeFlag(PUSH_OPTED_IN_KEY, false);
+      writeFlag(PUSH_DEFERRED_KEY, false);
+      syncedThisSession = false;
+      setBypassed(false);
       setFeedbackMsg('Push reminders disabled on this device.');
       transitionTo('idle', 'Unsubscribed');
     } catch (err: unknown) {

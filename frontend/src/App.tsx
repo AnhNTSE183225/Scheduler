@@ -33,13 +33,14 @@ export function App() {
     return () => window.removeEventListener('popstate', onPop);
   });
 
-  // Automatically complete any pending group invite as soon as the user is authenticated inside the installed app
+  // Automatically complete any pending group invite & sync push subscription once authenticated inside the installed app
   createEffect(
     on(
       () => [authStore.user()?.id, notificationStore.installMode(), inviteStore.pendingJoinCode()] as const,
       ([uid, mode, code]) => {
-        if (uid && mode === 'standalone' && code) {
-          void inviteStore.completePendingJoin();
+        if (uid && mode === 'standalone') {
+          if (code) void inviteStore.completePendingJoin();
+          void notificationStore.syncWithBackend();
         }
       },
     ),
@@ -55,11 +56,14 @@ export function App() {
     setPathname('/');
   };
 
+  const isPushGateSatisfied = () =>
+    notificationStore.status() === 'active' || notificationStore.bypassed();
+
   const isReadyApp = () =>
     Boolean(authStore.user()) &&
     notificationStore.initialized() &&
     notificationStore.installMode() === 'standalone' &&
-    notificationStore.status() === 'active';
+    isPushGateSatisfied();
 
   const showMobileApp = () => isMobile() && isReadyApp() && !publicShareToken();
   const showDesktopHeader = () => isReadyApp() && !showMobileApp();
@@ -134,7 +138,7 @@ export function App() {
         >
           <Show when={authStore.user()} fallback={<LoginPage />}>
             <Show
-              when={notificationStore.status() === 'active'}
+              when={isPushGateSatisfied()}
               fallback={<SetupGate />}
             >
               <Show
@@ -155,9 +159,7 @@ export function App() {
 
       <Show
         when={
-          notificationStore.installMode() === 'standalone' &&
-          Boolean(authStore.user()) &&
-          notificationStore.status() === 'active' &&
+          isReadyApp() &&
           inviteStore.justJoinedGroup()
         }
       >

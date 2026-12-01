@@ -5,7 +5,7 @@ use crate::models::notification::{
 use crate::models::state::StateMachineDTO;
 use crate::repositories::calendar_repo::CalendarRepository;
 use crate::repositories::push_repo::PushRepository;
-use crate::routes::require_session;
+use crate::routes::{extract_client_ip, require_session};
 use crate::services::push_service::{PushPayload, validate_push_endpoint};
 use crate::state::AppState;
 use async_stream::stream;
@@ -46,7 +46,8 @@ pub async fn subscribe_push(
     State(state): State<AppState>,
     Json(payload): Json<SubscribePushRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    if !state.auth_limiter.check(&format!("{}:push_sub", addr.ip())) {
+    let ip = extract_client_ip(&headers, addr);
+    if !state.auth_limiter.check(&format!("{ip}:push_sub")) {
         return Err(AppError::TooManyRequests(
             "Too many push subscription updates. Please wait a minute.".to_string(),
         ));
@@ -79,7 +80,8 @@ pub async fn unsubscribe_push(
     State(state): State<AppState>,
     Json(payload): Json<UnsubscribePushRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    if !state.auth_limiter.check(&format!("{}:push_unsub", addr.ip())) {
+    let ip = extract_client_ip(&headers, addr);
+    if !state.auth_limiter.check(&format!("{ip}:push_unsub")) {
         return Err(AppError::TooManyRequests(
             "Too many push unsubscribe requests. Please wait a minute.".to_string(),
         ));
@@ -101,7 +103,8 @@ pub async fn send_test_push(
     headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    if !state.auth_limiter.check(&format!("{}:push_test", addr.ip())) {
+    let ip = extract_client_ip(&headers, addr);
+    if !state.auth_limiter.check(&format!("{ip}:push_test")) {
         return Err(AppError::TooManyRequests(
             "Too many test push requests. Please wait a minute.".to_string(),
         ));

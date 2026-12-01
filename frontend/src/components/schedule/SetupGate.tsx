@@ -380,16 +380,16 @@ export function SetupGate() {
               </div>
             </Show>
           </div>
-
-          <Show when={notificationStore.errorMsg()}>
-            <p class="mt-4 text-xs text-destructive bg-destructive/10 border border-destructive/25 px-4 py-2.5 rounded-2xl">
-              {notificationStore.errorMsg()}
-            </p>
-          </Show>
         </div>
 
         {/* Docked Bottom CTA */}
-        <div class="mt-auto sticky bottom-0 px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] bg-gradient-to-t from-background via-background/95 to-transparent">
+        <div class="mt-auto sticky bottom-0 px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] bg-gradient-to-t from-background via-background/95 to-transparent space-y-2.5">
+          <Show when={notificationStore.errorMsg()}>
+            <p class="text-xs text-destructive bg-destructive/10 border border-destructive/25 px-4 py-2.5 rounded-2xl">
+              {notificationStore.errorMsg()}
+            </p>
+          </Show>
+
           <button
             type="button"
             disabled={!isAuthenticated() || pushStatus() === 'loading'}
@@ -407,6 +407,22 @@ export function SetupGate() {
                 : 'Enable Push Notifications'}
             </span>
           </button>
+
+          <Show
+            when={
+              notificationStore.permission() === 'granted' ||
+              pushStatus() === 'error' ||
+              pushStatus() === 'paused'
+            }
+          >
+            <button
+              type="button"
+              onClick={() => notificationStore.continueWithoutPush()}
+              class="w-full py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+            >
+              Continue into PulsePlan without push for now
+            </button>
+          </Show>
         </div>
       </div>
     </Show>

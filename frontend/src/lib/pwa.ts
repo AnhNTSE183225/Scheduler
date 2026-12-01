@@ -152,9 +152,12 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
   try {
     const existing = await navigator.serviceWorker.getRegistration('/');
-    if (!existing) {
-      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    if (existing?.active) {
+      // Trigger update check non-blocking without delaying cold-start push detection.
+      void existing.update().catch(() => {});
+      return existing;
     }
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     return await withTimeout(
       navigator.serviceWorker.ready,
       8000,
