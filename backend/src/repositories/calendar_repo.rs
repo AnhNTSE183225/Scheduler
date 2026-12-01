@@ -1,6 +1,6 @@
 use crate::error::AppError;
 use crate::models::auth::User;
-use crate::models::calendar::{CalendarMember, CalendarSpace};
+use crate::models::calendar::{CalendarMember, CalendarSpace, InvitePreview};
 use crate::models::event::CalendarMemberInfo;
 use crate::repositories::now_sec;
 use sqlx::{Row, SqlitePool};
@@ -22,6 +22,10 @@ pub trait CalendarRepository: Send + Sync {
         user_id: &str,
         invite_code: &str,
     ) -> impl Future<Output = Result<Option<CalendarSpace>, AppError>> + Send;
+    fn preview_invite(
+        &self,
+        invite_code: &str,
+    ) -> impl Future<Output = Result<Option<InvitePreview>, AppError>> + Send;
     fn list_members(&self, calendar_id: &str) -> impl Future<Output = Result<Vec<CalendarMember>, AppError>> + Send;
     fn list_member_infos(&self, calendar_id: &str) -> impl Future<Output = Result<Vec<CalendarMemberInfo>, AppError>> + Send;
     fn remove_member(
@@ -230,6 +234,28 @@ impl CalendarRepository for SqliteCalendarRepository {
         .await?;
 
         Ok(Some(cal))
+    }
+
+    async fn preview_invite(&self, invite_code: &str) -> Result<Option<InvitePreview>, AppError> {
+        let row = sqlx::query(
+            r#"
+            SELECT c.name, c.description, COUNT(m.user_id) AS member_count
+            FROM calendars c
+            LEFT JOIN calendar_members m ON m.calendar_id = c.id
+            WHERE c.invite_code = ? AND c.is_personal = 0
+            GROUP BY c.id
+            LIMIT 1
+            "#,
+        )
+        .bind(invite_code.trim())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|r| InvitePreview {
+            name: r.get("name"),
+            description: r.get("description"),
+            member_count: r.get("member_count"),
+        }))
     }
 
     async fn list_members(&self, calendar_id: &str) -> Result<Vec<CalendarMember>, AppError> {

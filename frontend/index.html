@@ -5,7 +5,48 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
-    <link rel="manifest" href="/manifest.json" />
+    <script>
+      (function () {
+        var raw = new URLSearchParams(window.location.search).get('join') || '';
+        var clean = raw.trim().replace(/^web\+pulseplan:\/\/(?:join\/|join\?code=)?/i, '').replace(/^\/+|\/+$/g, '');
+        var join = /^[A-Za-z0-9_-]{3,80}$/.test(clean) ? clean : '';
+        if (join) {
+          try { localStorage.setItem('pulseplan_pending_join', join); } catch (_) {}
+        } else {
+          try {
+            var saved = (localStorage.getItem('pulseplan_pending_join') || '').trim();
+            if (/^[A-Za-z0-9_-]{3,80}$/.test(saved)) join = saved;
+          } catch (_) {}
+        }
+        var ua = navigator.userAgent || '';
+        var isIos = /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        var link = document.createElement('link');
+        link.rel = 'manifest';
+        if (join && isIos) {
+          var o = window.location.origin;
+          var manifest = {
+            id: '/',
+            name: 'PulsePlan Scheduler',
+            short_name: 'PulsePlan',
+            description: 'Frictionless shared event scheduling with instant Web Push reminders',
+            start_url: o + '/?join=' + encodeURIComponent(join),
+            scope: o + '/',
+            display: 'standalone',
+            background_color: '#131317',
+            theme_color: '#131317',
+            icons: [
+              { src: o + '/icon-192.png', type: 'image/png', sizes: '192x192', purpose: 'any' },
+              { src: o + '/icon-512.png', type: 'image/png', sizes: '512x512', purpose: 'any' },
+              { src: o + '/icon-512.png', type: 'image/png', sizes: '512x512', purpose: 'maskable' }
+            ]
+          };
+          link.href = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifest));
+        } else {
+          link.href = join ? '/manifest.json?join=' + encodeURIComponent(join) : '/manifest.json';
+        }
+        document.head.appendChild(link);
+      })();
+    </script>
     <meta name="theme-color" content="#131317" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

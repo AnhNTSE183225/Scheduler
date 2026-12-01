@@ -38,3 +38,11 @@ pub struct JoinCalendarRequest {
     #[validate(length(min = 3, max = 64))]
     pub invite_code: String,
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InvitePreview {
+    pub name: String,
+    pub description: String,
+    #[serde(rename = "memberCount")]
+    pub member_count: i64,
+}

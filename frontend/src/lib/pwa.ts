@@ -56,6 +56,96 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: 
   });
 }
 
+export function isMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /Android|iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+export function extractJoinCode(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let val = raw.trim();
+  try {
+    val = decodeURIComponent(val).trim();
+  } catch {
+    // keep raw trimmed value
+  }
+  if (val.toLowerCase().startsWith('web+pulseplan://')) {
+    val = val.slice('web+pulseplan://'.length).replace(/^\/+/, '');
+    if (val.toLowerCase().startsWith('join/')) {
+      val = val.slice('join/'.length);
+    } else if (val.toLowerCase().startsWith('join?code=')) {
+      val = val.slice('join?code='.length);
+    } else if (val.toLowerCase() === 'open') {
+      return null;
+    }
+    val = val.replace(/^\/+|\/+$/g, '');
+  }
+  return /^[A-Za-z0-9_-]{3,80}$/.test(val) ? val : null;
+}
+
+export function buildAppLaunchUrl(joinCode?: string | null): string {
+  return joinCode
+    ? `web+pulseplan://join/${encodeURIComponent(joinCode)}`
+    : 'web+pulseplan://open';
+}
+
+export function syncManifestLink(joinCode: string | null, force = false): void {
+  if (typeof document === 'undefined') return;
+  const link = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null;
+  if (!link) return;
+  const ua = navigator.userAgent || '';
+  const isIos =
+    /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIos && joinCode) {
+    const o = window.location.origin;
+    const manifest = {
+      id: '/',
+      name: 'PulsePlan Scheduler',
+      short_name: 'PulsePlan',
+      description: 'Frictionless shared event scheduling with instant Web Push reminders',
+      start_url: `${o}/?join=${encodeURIComponent(joinCode)}`,
+      scope: `${o}/`,
+      display: 'standalone',
+      background_color: '#131317',
+      theme_color: '#131317',
+      icons: [
+        { src: `${o}/icon-192.png`, type: 'image/png', sizes: '192x192', purpose: 'any' },
+        { src: `${o}/icon-512.png`, type: 'image/png', sizes: '512x512', purpose: 'any' },
+        { src: `${o}/icon-512.png`, type: 'image/png', sizes: '512x512', purpose: 'maskable' },
+      ],
+    };
+    const nextHref = `data:application/manifest+json;charset=utf-8,${encodeURIComponent(JSON.stringify(manifest))}`;
+    if (link.getAttribute('href') !== nextHref) {
+      link.setAttribute('href', nextHref);
+    }
+    return;
+  }
+  const nextHref = joinCode
+    ? `/manifest.json?join=${encodeURIComponent(joinCode)}${force ? '&sw=1' : ''}`
+    : '/manifest.json';
+  if (force || link.getAttribute('href') !== nextHref) {
+    link.setAttribute('href', nextHref);
+  }
+}
+
+export async function checkInstalledRelatedApps(): Promise<boolean> {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & {
+    getInstalledRelatedApps?: () => Promise<Array<{ platform?: string; url?: string }>>;
+  };
+  if (typeof nav.getInstalledRelatedApps !== 'function') return false;
+  try {
+    const apps = await withTimeout(nav.getInstalledRelatedApps(), 1500, 'Timed out checking installed apps');
+    return Array.isArray(apps) && apps.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return null;

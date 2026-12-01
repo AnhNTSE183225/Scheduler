@@ -1,5 +1,5 @@
-import { Show, createMemo, createSignal, onMount } from 'solid-js';
-import { CalendarDays, Loader2, LogOut } from 'lucide-solid';
+import { Show, createEffect, createMemo, createSignal, on, onMount } from 'solid-js';
+import { CalendarDays, CheckCircle2, Loader2, LogOut, X } from 'lucide-solid';
 import { getStoredToken } from '@/api/client';
 import { AvatarBadge } from '@/components/schedule/AvatarBadge';
 import { MobileAppShell } from '@/components/mobile/MobileAppShell';
@@ -10,6 +10,7 @@ import { LoginPage } from '@/pages/LoginPage';
 import { PublicEventPage } from '@/pages/PublicEventPage';
 import { SchedulePage } from '@/pages/SchedulePage';
 import { authStore } from '@/stores/authStore';
+import { inviteStore } from '@/stores/inviteStore';
 import { notificationStore } from '@/stores/notificationStore';
 import { scheduleStore } from '@/stores/scheduleStore';
 
@@ -21,12 +22,28 @@ export function App() {
   const isMobile = useIsMobile();
 
   onMount(() => {
+    inviteStore.init();
     void authStore.bootstrap();
-    void notificationStore.init();
-    const onPop = () => setPathname(window.location.pathname);
+    void notificationStore.init().then(() => inviteStore.refreshManifestLink(true));
+    const onPop = () => {
+      setPathname(window.location.pathname);
+      inviteStore.init();
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   });
+
+  // Automatically complete any pending group invite as soon as the user is authenticated inside the installed app
+  createEffect(
+    on(
+      () => [authStore.user()?.id, notificationStore.installMode(), inviteStore.pendingJoinCode()] as const,
+      ([uid, mode, code]) => {
+        if (uid && mode === 'standalone' && code) {
+          void inviteStore.completePendingJoin();
+        }
+      },
+    ),
+  );
 
   const publicShareToken = createMemo(() => {
     const match = pathname().match(/^\/e\/([A-Za-z0-9_-]+)\/?$/);
@@ -100,27 +117,23 @@ export function App() {
       </Show>
 
       <Show
-        when={authStore.status() !== 'loading' || Boolean(authStore.user()) || !getStoredToken()}
+        when={
+          notificationStore.initialized() &&
+          (authStore.status() !== 'loading' || Boolean(authStore.user()) || !getStoredToken())
+        }
         fallback={
           <div class="flex-1 flex items-center justify-center p-8 text-sm text-muted-foreground gap-2">
             <Loader2 size={18} class="animate-spin text-primary" /> Loading PulsePlan...
           </div>
         }
       >
-        <Show when={authStore.user()} fallback={<LoginPage />}>
-          <Show
-            when={notificationStore.initialized()}
-            fallback={
-              <div class="flex-1 flex items-center justify-center p-8 text-sm text-muted-foreground gap-2">
-                <Loader2 size={18} class="animate-spin text-primary" /> Checking app &amp; notification status...
-              </div>
-            }
-          >
+        <Show
+          when={notificationStore.installMode() === 'standalone'}
+          fallback={<SetupGate />}
+        >
+          <Show when={authStore.user()} fallback={<LoginPage />}>
             <Show
-              when={
-                notificationStore.installMode() === 'standalone' &&
-                notificationStore.status() === 'active'
-              }
+              when={notificationStore.status() === 'active'}
               fallback={<SetupGate />}
             >
               <Show
@@ -137,6 +150,35 @@ export function App() {
             </Show>
           </Show>
         </Show>
+      </Show>
+
+      <Show
+        when={
+          notificationStore.installMode() === 'standalone' &&
+          Boolean(authStore.user()) &&
+          notificationStore.status() === 'active' &&
+          inviteStore.justJoinedGroup()
+        }
+      >
+        {(cal) => (
+          <div class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,380px)] rounded-2xl border border-primary/40 bg-popover/95 backdrop-blur-xl shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <CheckCircle2 size={18} class="text-primary shrink-0" />
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-foreground truncate">Joined {cal().name}</div>
+                <div class="text-[11px] text-muted-foreground">Group calendar is now active.</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => inviteStore.dismissJoinedBanner()}
+              aria-label="Dismiss"
+              class="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground grid place-items-center shrink-0"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
       </Show>
 
       <ProfileModal open={profileOpen()} onClose={() => setProfileOpen(false)} />

@@ -21,6 +21,18 @@ export interface PublicEventPayload {
   members: ServerMember[];
 }
 
+export interface InvitePreviewPayload {
+  invite: {
+    name: string;
+    description: string;
+    memberCount: number;
+  };
+}
+
+export function fetchInvitePreview(inviteCode: string): Promise<StateMachineDTO<InvitePreviewPayload>> {
+  return apiFetch(`/calendars/invite/${encodeURIComponent(inviteCode)}`);
+}
+
 export function createCalendarSpace(name: string, description: string): Promise<StateMachineDTO<{ calendar: CalendarSpace }>> {
   return apiFetch('/calendars', {
     method: 'POST',

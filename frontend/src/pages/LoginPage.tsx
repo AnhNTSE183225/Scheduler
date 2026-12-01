@@ -1,19 +1,34 @@
-import { Show, createSignal } from 'solid-js';
+import { Show, createEffect, createSignal, on } from 'solid-js';
 import { CalendarDays, Loader2, LogIn, UserPlus } from 'lucide-solid';
-import { PwaInstallBanner } from '@/components/schedule/PwaInstallBanner';
+import { InviteBannerCard } from '@/components/schedule/InviteBannerCard';
 import { SlidingSegmentedControl } from '@/components/ui/SlidingSegmentedControl';
 import { authStore } from '@/stores/authStore';
+import { inviteStore } from '@/stores/inviteStore';
 
 type AuthMode = 'login' | 'register';
 
 export function LoginPage() {
-  const [mode, setMode] = createSignal<AuthMode>('login');
+  const [mode, setMode] = createSignal<AuthMode>(
+    inviteStore.pendingJoinCode() ? 'register' : 'login',
+  );
   const [displayName, setDisplayName] = createSignal('');
   const [username, setUsername] = createSignal('');
   const [password, setPassword] = createSignal('');
   const [localError, setLocalError] = createSignal('');
 
+  createEffect(
+    on(
+      () => inviteStore.pendingJoinCode(),
+      (code) => {
+        if (code) setMode('register');
+      },
+      { defer: true },
+    ),
+  );
+
   const busy = () => authStore.status() === 'loading';
+  const hasInvite = () => Boolean(inviteStore.pendingJoinCode());
+  const inviteName = () => inviteStore.invitePreview()?.name || 'this group';
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -62,9 +77,12 @@ export function LoginPage() {
 
   return (
     <div class="min-h-[calc(100dvh-58px)] flex flex-col items-center justify-center gap-4 p-4">
-      <div class="w-full max-w-md">
-        <PwaInstallBanner installOnly />
-      </div>
+      <Show when={hasInvite()}>
+        <div class="w-full max-w-md">
+          <InviteBannerCard stepLabel="Step 2 · Create Account to Join" />
+        </div>
+      </Show>
+
       <div class="glass-surface w-full max-w-md p-7 space-y-6">
         <div class="text-center space-y-2">
           <div class="mx-auto w-12 h-12 rounded-2xl bg-primary/15 border border-primary/30 text-primary flex items-center justify-center">
@@ -72,7 +90,9 @@ export function LoginPage() {
           </div>
           <h1 class="text-2xl font-bold font-display">PulsePlan Scheduler</h1>
           <p class="text-xs text-muted-foreground leading-relaxed">
-            Create recurring events, share 1-tap RSVP links with friends, and get instant browser &amp; phone push reminders.
+            {hasInvite()
+              ? `Create an account or sign in to automatically join ${inviteName()}.`
+              : 'Create recurring events, share 1-tap RSVP links with friends, and get instant browser & phone push reminders.'}
           </p>
         </div>
 
@@ -152,6 +172,10 @@ export function LoginPage() {
               ? mode() === 'register'
                 ? 'Creating account...'
                 : 'Signing in...'
+              : hasInvite()
+              ? mode() === 'register'
+                ? 'Create Account & Join Group'
+                : 'Sign In & Join Group'
               : mode() === 'register'
               ? 'Create Account'
               : 'Sign In'}

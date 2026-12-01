@@ -7,6 +7,7 @@ import {
   postTestPush,
 } from '@/api/notifications';
 import {
+  checkInstalledRelatedApps,
   detectInstallMode,
   registerServiceWorker,
   urlBase64ToUint8Array,
@@ -23,6 +24,7 @@ const [permission, setPermission] = createSignal<NotificationPermission>(
 const [installMode, setInstallMode] = createSignal<PlatformInstallMode>(detectInstallMode());
 const [deferredPrompt, setDeferredPrompt] = createSignal<BeforeInstallPromptEvent | null>(null);
 const [appInstalledInTab, setAppInstalledInTab] = createSignal(false);
+const [installedOnDevice, setInstalledOnDevice] = createSignal(false);
 const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
 const [feedbackMsg, setFeedbackMsg] = createSignal<string | null>(null);
 const [initialized, setInitialized] = createSignal(false);
@@ -35,6 +37,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('appinstalled', () => {
     setDeferredPrompt(null);
     setAppInstalledInTab(true);
+    setInstalledOnDevice(true);
     setInstallMode(detectInstallMode());
   });
 }
@@ -62,12 +65,19 @@ export const notificationStore = {
   installMode,
   initialized,
   appInstalledInTab,
+  installedOnDevice,
   canInstallPrompt: () => deferredPrompt() !== null,
   errorMsg,
   feedbackMsg,
 
   async init() {
-    setInstallMode(detectInstallMode());
+    const detected = detectInstallMode();
+    setInstallMode(detected);
+    if (detected !== 'standalone') {
+      void checkInstalledRelatedApps().then((found) => {
+        if (found) setInstalledOnDevice(true);
+      });
+    }
 
     if (typeof Notification === 'undefined' || !('PushManager' in window)) {
       transitionTo('paused', 'Push API unavailable in current browser context');

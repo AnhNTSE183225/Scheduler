@@ -6,8 +6,29 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-self.addEventListener('fetch', () => {
-  // Pass-through handler so Chromium recognizes the Service Worker as installable.
+self.addEventListener('fetch', (event) => {
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin === self.location.origin && reqUrl.pathname === '/manifest.json') {
+    const rawJoin = reqUrl.searchParams.get('join');
+    const joinCode = rawJoin && /^[A-Za-z0-9_-]{3,80}$/.test(rawJoin.trim()) ? rawJoin.trim() : null;
+    event.respondWith(
+      fetch(new Request('/manifest.json', { cache: 'no-cache' }))
+        .then(async (res) => {
+          const manifest = await res.json();
+          if (joinCode) {
+            manifest.start_url = `/?join=${encodeURIComponent(joinCode)}`;
+          }
+          manifest.related_applications = [
+            { platform: 'webapp', url: `${self.location.origin}/manifest.json` },
+          ];
+          return new Response(JSON.stringify(manifest), {
+            status: 200,
+            headers: { 'Content-Type': 'application/manifest+json; charset=utf-8' },
+          });
+        })
+        .catch(() => fetch(event.request)),
+    );
+  }
 });
 
 self.addEventListener('push', (event) => {

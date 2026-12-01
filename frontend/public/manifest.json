@@ -6,6 +6,21 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "launch_handler": {
+    "client_mode": "navigate-existing"
+  },
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://pulseplan.pages.dev/manifest.json"
+    }
+  ],
+  "protocol_handlers": [
+    {
+      "protocol": "web+pulseplan",
+      "url": "/?join=%s"
+    }
+  ],
   "background_color": "#131317",
   "theme_color": "#131317",
   "icons": [

@@ -4,7 +4,7 @@ use crate::models::notification::SseNotificationEvent;
 use crate::models::state::StateMachineDTO;
 use crate::repositories::calendar_repo::CalendarRepository;
 use crate::repositories::now_sec;
-use crate::routes::require_session;
+use crate::routes::{extract_client_ip, require_session};
 use crate::state::AppState;
 use axum::{
     Json,
@@ -46,6 +46,33 @@ pub async fn create_calendar(
         .await?;
 
     Ok(Json(StateMachineDTO::active(json!({ "calendar": cal }))))
+}
+
+pub async fn preview_invite(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Path(invite_code): Path<String>,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, AppError> {
+    let ip = extract_client_ip(&headers, addr);
+    if !state.auth_limiter.check(&format!("{ip}:invite_preview")) {
+        return Err(AppError::TooManyRequests(
+            "Too many invite lookups. Please wait a minute.".to_string(),
+        ));
+    }
+
+    let clean = invite_code.trim();
+    if clean.len() < 3 || clean.len() > 64 {
+        return Err(AppError::BadRequest("Invalid invite code".to_string()));
+    }
+
+    let preview = state
+        .cal_repo
+        .preview_invite(clean)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Invalid or expired group invite link".to_string()))?;
+
+    Ok(Json(StateMachineDTO::active(json!({ "invite": preview }))))
 }
 
 pub async fn join_calendar(
