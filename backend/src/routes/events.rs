@@ -1,14 +1,13 @@
 use crate::error::AppError;
-use crate::models::event::RespondEventRequest;
+use crate::models::event::{RespondEventRequest, ScheduleEvent};
 use crate::models::state::StateMachineDTO;
 use crate::repositories::calendar_repo::CalendarRepository;
 use crate::repositories::event_repo::EventRepository;
-use crate::routes::require_session;
+use crate::routes::AuthenticatedUser;
 use crate::state::AppState;
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::HeaderMap,
     response::IntoResponse,
 };
 use chrono::{DateTime, Duration, Utc};
@@ -77,12 +76,34 @@ async fn filter_invitees_to_calendar_members(
     Ok(())
 }
 
+pub fn current_rsvp_status<'a>(
+    event: &'a ScheduleEvent,
+    responder_id: &str,
+    scope: &str,
+    key: &str,
+) -> Option<&'a str> {
+    if scope == "series" {
+        event
+            .series_responses
+            .as_object()
+            .and_then(|m| m.get(responder_id))
+            .and_then(|v| v.as_str())
+    } else {
+        event
+            .occurrence_responses
+            .as_object()
+            .and_then(|occ| occ.get(key))
+            .and_then(|m| m.as_object())
+            .and_then(|m| m.get(responder_id))
+            .and_then(|v| v.as_str())
+    }
+}
+
 pub async fn get_schedule(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(calendar_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     if !state.cal_repo.is_member(&calendar_id, &session.user.id).await? {
         return Err(AppError::Forbidden("You do not belong to this calendar".to_string()));
     }
@@ -99,14 +120,21 @@ pub async fn get_schedule(
 }
 
 pub async fn create_event(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(calendar_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
     Json(mut payload): Json<serde_json::Value>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     if !state.cal_repo.is_member(&calendar_id, &session.user.id).await? {
         return Err(AppError::Forbidden("You do not belong to this calendar".to_string()));
+    }
+    if !state
+        .auth_limiter
+        .check(&format!("event_mut:{}", session.user.id))
+    {
+        return Err(AppError::TooManyRequests(
+            "Too many event changes. Please wait a minute.".to_string(),
+        ));
     }
 
     let start_str = payload
@@ -138,14 +166,21 @@ pub async fn create_event(
 }
 
 pub async fn update_event(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path((calendar_id, event_id)): Path<(String, String)>,
-    headers: HeaderMap,
     State(state): State<AppState>,
     Json(mut payload): Json<serde_json::Value>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     if !state.cal_repo.is_member(&calendar_id, &session.user.id).await? {
         return Err(AppError::Forbidden("You do not belong to this calendar".to_string()));
+    }
+    if !state
+        .auth_limiter
+        .check(&format!("event_mut:{}", session.user.id))
+    {
+        return Err(AppError::TooManyRequests(
+            "Too many event changes. Please wait a minute.".to_string(),
+        ));
     }
 
     let existing = state
@@ -181,14 +216,21 @@ pub async fn update_event(
 }
 
 pub async fn delete_event(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path((calendar_id, event_id)): Path<(String, String)>,
     Query(del_q): Query<DeleteOccurrenceQuery>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     if !state.cal_repo.is_member(&calendar_id, &session.user.id).await? {
         return Err(AppError::Forbidden("You do not belong to this calendar".to_string()));
+    }
+    if !state
+        .auth_limiter
+        .check(&format!("event_mut:{}", session.user.id))
+    {
+        return Err(AppError::TooManyRequests(
+            "Too many event changes. Please wait a minute.".to_string(),
+        ));
     }
 
     let existing = state
@@ -220,12 +262,11 @@ pub async fn delete_event(
 }
 
 pub async fn respond_event(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path((calendar_id, event_id)): Path<(String, String)>,
-    headers: HeaderMap,
     State(state): State<AppState>,
     Json(payload): Json<RespondEventRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     if !state.cal_repo.is_member(&calendar_id, &session.user.id).await? {
         return Err(AppError::Forbidden("You do not belong to this calendar".to_string()));
     }
@@ -242,12 +283,25 @@ pub async fn respond_event(
         _ => return Err(AppError::BadRequest("Invalid RSVP status".to_string())),
     };
 
+    if current_rsvp_status(&existing, &session.user.id, &payload.scope, &payload.key) == Some(status)
+    {
+        return Ok(Json(StateMachineDTO::active(json!({ "event": existing }))));
+    }
+
+    if !state
+        .status_limiter
+        .check(&format!("rsvp:{}:{}", session.user.id, existing.id))
+    {
+        return Err(AppError::TooManyRequests(
+            "Too many RSVP changes. Please wait a moment before updating again.".to_string(),
+        ));
+    }
+
     let updated = state
         .event_repo
         .respond_event(
             &existing.id,
             &session.user.id,
-            None,
             &payload.key,
             status,
             &payload.scope,

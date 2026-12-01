@@ -13,6 +13,7 @@ export function LoginPage() {
   const [displayName, setDisplayName] = createSignal('');
   const [username, setUsername] = createSignal('');
   const [password, setPassword] = createSignal('');
+  const [confirmPassword, setConfirmPassword] = createSignal('');
   const [localError, setLocalError] = createSignal('');
 
   createEffect(
@@ -31,6 +32,7 @@ export function LoginPage() {
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
+    setConfirmPassword('');
     setLocalError('');
     authStore.clearError();
   };
@@ -57,6 +59,10 @@ export function LoginPage() {
       }
       if (p.length < 8 || p.length > 128) {
         setLocalError('Password must be 8–128 characters.');
+        return;
+      }
+      if (p !== confirmPassword()) {
+        setLocalError('Passwords do not match.');
         return;
       }
       await authStore.register(dn, u, p);
@@ -179,6 +185,24 @@ export function LoginPage() {
                 placeholder={mode() === 'register' ? 'At least 8 characters' : 'Enter your password'}
                 class="mt-2.5 w-full h-[50px] rounded-full border border-border bg-background/60 px-5 text-sm text-foreground outline-none focus:border-primary"
               />
+              <Show when={mode() === 'register'}>
+                <label class="mt-3.5 text-[13.5px] text-muted-foreground block">Confirm password</label>
+                <input
+                  type="password"
+                  autocomplete="new-password"
+                  value={confirmPassword()}
+                  onInput={(e) => setConfirmPassword(e.currentTarget.value)}
+                  placeholder="Re-type your password"
+                  class={`mt-2.5 w-full h-[50px] rounded-full border bg-background/60 px-5 text-sm text-foreground outline-none ${
+                    confirmPassword().length > 0 && confirmPassword() !== password()
+                      ? 'border-destructive focus:border-destructive'
+                      : 'border-border focus:border-primary'
+                  }`}
+                />
+                <Show when={confirmPassword().length > 0 && confirmPassword() !== password()}>
+                  <p class="mt-1.5 text-[11px] text-destructive px-2">Passwords do not match.</p>
+                </Show>
+              </Show>
             </div>
           </div>
 

@@ -96,42 +96,36 @@ impl PushRepository for SqlitePushRepository {
         auth: &str,
         user_agent: Option<&str>,
     ) -> Result<PushSubscriptionRecord, AppError> {
-        // Check existing owner to prevent unauthenticated guest takeover of an authenticated user's endpoint
-        let existing_owner: Option<String> = sqlx::query("SELECT user_id FROM push_subscriptions WHERE endpoint = ?")
-            .bind(endpoint)
-            .fetch_optional(&self.pool)
-            .await?
-            .map(|r| r.get("user_id"));
+        let existing_owner: Option<String> =
+            sqlx::query("SELECT user_id FROM push_subscriptions WHERE endpoint = ?")
+                .bind(endpoint)
+                .fetch_optional(&self.pool)
+                .await?
+                .map(|r| r.get("user_id"));
 
-        if let Some(ref owner) = existing_owner {
-            if user_id.starts_with("guest-push:") && !owner.starts_with("guest-push:") {
-                return Err(AppError::Forbidden(
-                    "This device is already registered to a signed-in account".to_string(),
-                ));
-            }
-        } else {
+        if existing_owner.is_none() {
             // Enforce per-user and per-event subscription caps on new rows
-            if !user_id.starts_with("guest-push:") {
-                let count: i64 = sqlx::query("SELECT COUNT(*) as c FROM push_subscriptions WHERE user_id = ?")
+            let count: i64 =
+                sqlx::query("SELECT COUNT(*) as c FROM push_subscriptions WHERE user_id = ?")
                     .bind(user_id)
                     .fetch_one(&self.pool)
                     .await?
                     .get("c");
-                if count >= MAX_SUBS_PER_USER {
-                    return Err(AppError::TooManyRequests(
-                        "Maximum push devices reached for this account".to_string(),
-                    ));
-                }
+            if count >= MAX_SUBS_PER_USER {
+                return Err(AppError::TooManyRequests(
+                    "Maximum push devices reached for this account".to_string(),
+                ));
             }
             if let Some(eid) = event_id {
-                let count: i64 = sqlx::query("SELECT COUNT(*) as c FROM push_subscriptions WHERE event_id = ?")
-                    .bind(eid)
-                    .fetch_one(&self.pool)
-                    .await?
-                    .get("c");
+                let count: i64 =
+                    sqlx::query("SELECT COUNT(*) as c FROM push_subscriptions WHERE event_id = ?")
+                        .bind(eid)
+                        .fetch_one(&self.pool)
+                        .await?
+                        .get("c");
                 if count >= MAX_SUBS_PER_EVENT {
                     return Err(AppError::TooManyRequests(
-                        "Maximum guest push subscriptions reached for this event".to_string(),
+                        "Maximum push subscriptions reached for this event".to_string(),
                     ));
                 }
             }

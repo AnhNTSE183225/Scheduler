@@ -51,17 +51,33 @@ const [joinStatus, setJoinStatus] = createSignal<EntityStatus>('idle');
 const [joinError, setJoinError] = createSignal<string | null>(null);
 const [justJoinedGroup, setJustJoinedGroup] = createSignal<CalendarSpace | null>(null);
 
+function transitionPreviewTo(next: EntityStatus, reason: string) {
+  const prev = untrack(previewStatus);
+  if (prev !== next) {
+    console.info(`[FSM] Entity invite_preview: ${prev} -> ${next} (Reason: ${reason})`);
+    setPreviewStatus(next);
+  }
+}
+
+function transitionJoinTo(next: EntityStatus, reason: string) {
+  const prev = untrack(joinStatus);
+  if (prev !== next) {
+    console.info(`[FSM] Entity invite_join: ${prev} -> ${next} (Reason: ${reason})`);
+    setJoinStatus(next);
+  }
+}
+
 async function loadPreview(code: string) {
-  setPreviewStatus('loading');
+  transitionPreviewTo('loading', `Fetching preview for invite code`);
   setPreviewError(null);
   try {
     const res = await fetchInvitePreview(code);
     setInvitePreview(res.data.invite);
-    setPreviewStatus('active');
+    transitionPreviewTo('active', 'Invite preview loaded');
   } catch (err: unknown) {
     setInvitePreview(null);
     setPreviewError(err instanceof Error ? err.message : 'Group invite not found');
-    setPreviewStatus('error');
+    transitionPreviewTo('error', 'Invite preview lookup failed');
   }
 }
 
@@ -90,9 +106,9 @@ export const inviteStore = {
   clearPendingInvite() {
     setPendingJoinCode(null);
     setInvitePreview(null);
-    setPreviewStatus('idle');
+    transitionPreviewTo('idle', 'Pending invite cleared');
     setPreviewError(null);
-    setJoinStatus('idle');
+    transitionJoinTo('idle', 'Pending invite cleared');
     setJoinError(null);
     try {
       localStorage.removeItem(PENDING_JOIN_KEY);
@@ -110,12 +126,12 @@ export const inviteStore = {
     if (!code || untrack(joinStatus) === 'loading') return null;
     if (!authStore.user()) return null;
 
-    setJoinStatus('loading');
+    transitionJoinTo('loading', 'Joining invited group');
     setJoinError(null);
     try {
       const cal = await authStore.joinGroup(code);
       setJustJoinedGroup(cal);
-      setJoinStatus('active');
+      transitionJoinTo('active', `Joined group ${cal.name}`);
       setPendingJoinCode(null);
       try {
         localStorage.removeItem(PENDING_JOIN_KEY);
@@ -126,7 +142,7 @@ export const inviteStore = {
       return cal;
     } catch (err: unknown) {
       setJoinError(err instanceof Error ? err.message : 'Could not join group');
-      setJoinStatus('error');
+      transitionJoinTo('error', 'Group join failed');
       return null;
     }
   },

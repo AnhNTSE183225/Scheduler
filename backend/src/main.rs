@@ -30,13 +30,31 @@ use axum::response::Response;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
-use tower_http::trace::TraceLayer;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
+
+async fn log_http_latency(req: Request<axum::body::Body>, next: Next) -> Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let t0 = Instant::now();
+    let res = next.run(req).await;
+    if method != Method::OPTIONS && !(path == "/api/health" && res.status().is_success()) {
+        let status = res.status().as_u16();
+        let duration_ms = t0.elapsed().as_millis() as u64;
+        if status >= 500 {
+            error!(method = %method, path = %path, status, duration_ms, "HTTP request failed");
+        } else if status >= 400 {
+            warn!(method = %method, path = %path, status, duration_ms, "HTTP client error");
+        } else {
+            info!(method = %method, path = %path, status, duration_ms, "HTTP request completed");
+        }
+    }
+    res
+}
 
 async fn add_security_headers(req: Request<axum::body::Body>, next: Next) -> Response {
     let mut res = next.run(req).await;
@@ -83,7 +101,7 @@ async fn main() -> anyhow::Result<()> {
         error!(panic = %info, backtrace = %bt, "Unhandled backend panic");
     }));
 
-    let mut app_fsm = FsmState::new("scheduler-backend", EntityStatus::Loading);
+    let mut app_fsm = FsmState::new("scheduler-backend", EntityStatus::Idle);
     app_fsm.transition_to(EntityStatus::Loading, "Loading cascading YAML config & SQLite pool");
 
     let cfg = AppConfig::load()?;
@@ -125,6 +143,7 @@ async fn main() -> anyhow::Result<()> {
         reminder_svc,
         auth_limiter: RateLimiter::new(15, 60),
         public_limiter: RateLimiter::new(30, 60),
+        status_limiter: RateLimiter::new(6, 60),
         sse_tickets: Arc::new(RwLock::new(HashMap::new())),
     };
 
@@ -150,14 +169,6 @@ async fn main() -> anyhow::Result<()> {
         ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
 
-    let trace_layer = TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
-        tracing::info_span!(
-            "http_request",
-            method = %req.method(),
-            path = %req.uri().path(),
-        )
-    });
-
     let app = routes::build_router(state)
         .layer(middleware::from_fn(add_security_headers))
         .layer(CompressionLayer::new())
@@ -165,7 +176,7 @@ async fn main() -> anyhow::Result<()> {
             axum::http::StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(20),
         ))
-        .layer(trace_layer)
+        .layer(middleware::from_fn(log_http_latency))
         .layer(cors);
 
     let addr: SocketAddr = format!("{}:{}", cfg.server.host, cfg.server.port).parse()?;
@@ -177,6 +188,10 @@ async fn main() -> anyhow::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        app_fsm.transition_to(EntityStatus::Terminated, "Shutdown signal received");
+    })
     .await?;
     Ok(())
 }

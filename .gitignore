@@ -13,6 +13,7 @@ frontend/.vite/
 frontend/.wrangler/
 
 # Environment & OS
+CHECKLIST.md
 .env
 .env.local
 .env.deploy

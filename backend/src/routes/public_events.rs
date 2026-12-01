@@ -1,11 +1,12 @@
 use crate::error::AppError;
-use crate::models::event::{GuestRespondRequest, PublicEventResponse};
+use crate::models::event::{PublicEventResponse, RespondPublicEventRequest};
 use crate::models::notification::SubscribePushRequest;
 use crate::models::state::StateMachineDTO;
 use crate::repositories::calendar_repo::CalendarRepository;
 use crate::repositories::event_repo::EventRepository;
 use crate::repositories::push_repo::PushRepository;
-use crate::routes::require_session;
+use crate::routes::events::current_rsvp_status;
+use crate::routes::{AuthenticatedUser, extract_client_ip};
 use crate::services::push_service::validate_push_endpoint;
 use crate::state::AppState;
 use axum::{
@@ -20,11 +21,10 @@ use std::net::SocketAddr;
 use validator::Validate;
 
 pub async fn get_public_event(
+    AuthenticatedUser(_session): AuthenticatedUser,
     Path(share_token): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let _session = require_session(&headers, &state).await?;
     let event = state
         .event_repo
         .get_event_by_share_token(&share_token)
@@ -75,15 +75,17 @@ pub async fn get_public_event(
 }
 
 pub async fn respond_public_event(
+    AuthenticatedUser(session): AuthenticatedUser,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Path(share_token): Path<String>,
     headers: HeaderMap,
     State(state): State<AppState>,
-    Json(payload): Json<GuestRespondRequest>,
+    Json(payload): Json<RespondPublicEventRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    let ip = extract_client_ip(&headers, addr);
     if !state
         .public_limiter
-        .check(&format!("{}:rsvp:{}", addr.ip(), share_token))
+        .check(&format!("{ip}:rsvp:{share_token}"))
     {
         return Err(AppError::TooManyRequests(
             "Too many RSVP updates for this event right now. Please try again shortly.".to_string(),
@@ -102,16 +104,30 @@ pub async fn respond_public_event(
     };
 
     let scope = payload.scope.as_deref().unwrap_or("occurrence");
-    let session = require_session(&headers, &state).await?;
     let responder_id = session.user.id.clone();
     let responder_name = session.user.display_name.clone();
+
+    if current_rsvp_status(&event, &responder_id, scope, &payload.key) == Some(status) {
+        return Ok(Json(StateMachineDTO::active(json!({
+            "event": event,
+            "responderId": responder_id
+        }))));
+    }
+
+    if !state
+        .status_limiter
+        .check(&format!("rsvp:{}:{}", responder_id, event.id))
+    {
+        return Err(AppError::TooManyRequests(
+            "Too many RSVP changes. Please wait a moment before updating again.".to_string(),
+        ));
+    }
 
     let updated = state
         .event_repo
         .respond_event(
             &event.id,
             &responder_id,
-            None,
             &payload.key,
             status,
             scope,
@@ -134,15 +150,17 @@ pub async fn respond_public_event(
 }
 
 pub async fn subscribe_public_event_push(
+    AuthenticatedUser(session): AuthenticatedUser,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Path(share_token): Path<String>,
     headers: HeaderMap,
     State(state): State<AppState>,
     Json(payload): Json<SubscribePushRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    let ip = extract_client_ip(&headers, addr);
     if !state
         .public_limiter
-        .check(&format!("{}:push:{}", addr.ip(), share_token))
+        .check(&format!("{ip}:push:{share_token}"))
     {
         return Err(AppError::TooManyRequests(
             "Too many push subscriptions for this link right now.".to_string(),
@@ -160,7 +178,6 @@ pub async fn subscribe_public_event_push(
         .await?
         .ok_or_else(|| AppError::NotFound("Event invite link not found".to_string()))?;
 
-    let session = require_session(&headers, &state).await?;
     let user_id = session.user.id;
 
     let sub = state

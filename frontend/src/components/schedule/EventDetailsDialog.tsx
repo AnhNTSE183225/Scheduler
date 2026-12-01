@@ -87,12 +87,12 @@ export function EventDetailsDialog(props: {
   };
 
   const handleRespond = async (s: RsvpStatus) => {
-    if (!ev()) return;
+    if (!ev() || busy() || s === myStatus()) return;
     setBusy(true);
     try {
       await props.onRespond(s, ev()!.recurrence ? scope() : 'series');
     } finally {
-      setBusy(false);
+      window.setTimeout(() => setBusy(false), 1500);
     }
   };
 
@@ -388,7 +388,7 @@ export function EventDetailsDialog(props: {
                     <Users size={14} class="text-primary" />
                     <span>
                       {event().inviteEveryone
-                        ? `Everyone in ${props.calendarName} + link guests`
+                        ? `Everyone in ${props.calendarName}`
                         : `${
                             groups().accepted.length +
                             groups().tentative.length +

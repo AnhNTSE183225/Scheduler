@@ -2,7 +2,7 @@ use crate::error::AppError;
 use crate::models::auth::{ChangePasswordRequest, LoginRequest, RegisterRequest, UpdateProfileRequest};
 use crate::models::state::StateMachineDTO;
 use crate::repositories::calendar_repo::CalendarRepository;
-use crate::routes::{extract_bearer_token, extract_client_ip, require_session};
+use crate::routes::{AuthenticatedUser, extract_bearer_token, extract_client_ip};
 use crate::state::AppState;
 use axum::{
     Json,
@@ -92,10 +92,9 @@ pub async fn logout(
 }
 
 pub async fn get_me(
-    headers: HeaderMap,
+    AuthenticatedUser(session): AuthenticatedUser,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let _ = state.cal_repo.ensure_personal_calendar(&session.user).await?;
     let calendars = state.cal_repo.list_user_calendars(&session.user.id).await?;
     let is_admin = state.auth_svc.is_admin(&session.user);
@@ -108,11 +107,10 @@ pub async fn get_me(
 }
 
 pub async fn update_profile(
-    headers: HeaderMap,
+    AuthenticatedUser(session): AuthenticatedUser,
     State(state): State<AppState>,
     Json(payload): Json<UpdateProfileRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let user = state
         .auth_svc
         .update_profile(
@@ -126,12 +124,12 @@ pub async fn update_profile(
 }
 
 pub async fn change_password(
+    AuthenticatedUser(session): AuthenticatedUser,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     State(state): State<AppState>,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let key = format!("{}:chpw:{}", extract_client_ip(&headers, addr), session.user.id);
     if !state.auth_limiter.check(&key) {
         return Err(AppError::TooManyRequests(

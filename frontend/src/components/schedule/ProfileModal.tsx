@@ -3,7 +3,7 @@ import { Bell, BellOff, Check, KeyRound, Landmark, Lock, User as UserIcon, X } f
 import { Dialog } from '@/components/ui/Dialog';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { AvatarBadge } from './AvatarBadge';
-import { fetchVietQrBanks, type VietQrBank } from '@/lib/vietqr';
+import { fetchVietQrBanks, type VietQrBank } from '@/api/vietqr';
 import { authStore } from '@/stores/authStore';
 import { notificationStore } from '@/stores/notificationStore';
 

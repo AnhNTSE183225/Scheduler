@@ -22,7 +22,7 @@ pub struct CalendarMember {
     pub name: String,
     pub username: String,
     pub avatar: Option<String>,
-    pub role: String, // "owner" | "member" | "guest"
+    pub role: String, // "owner" | "member"
 }
 
 #[derive(Debug, Clone, Deserialize, Validate)]

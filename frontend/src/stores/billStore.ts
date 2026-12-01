@@ -1,26 +1,35 @@
-import { createSignal } from 'solid-js';
+import { createSignal, untrack } from 'solid-js';
 import { createBill, deleteBill, fetchBills, setBillCompleted, setBillPaid } from '@/api/bills';
-import type { CreateBillPayload, SplitBill } from '@/models/schedule';
+import { resolveEntityStatus, type CreateBillPayload, type EntityStatus, type SplitBill } from '@/models/schedule';
 
+const [status, setStatus] = createSignal<EntityStatus>('idle');
 const [bills, setBills] = createSignal<SplitBill[]>([]);
-const [loading, setLoading] = createSignal(false);
 const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
 
+function transitionTo(next: EntityStatus, reason: string) {
+  const prev = untrack(status);
+  if (prev !== next) {
+    console.info(`[FSM] Entity bills: ${prev} -> ${next} (Reason: ${reason})`);
+    setStatus(next);
+  }
+}
+
 export const billStore = {
+  status,
   bills,
-  loading,
   errorMsg,
 
   async load() {
-    setLoading(true);
+    transitionTo('loading', 'Fetching split bills');
     setErrorMsg(null);
     try {
       const res = await fetchBills();
       setBills(res.data.bills);
+      const next = resolveEntityStatus(res);
+      transitionTo(next === 'idle' ? 'active' : next, `Loaded ${res.data.bills.length} split bill(s)`);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load split bills');
-    } finally {
-      setLoading(false);
+      transitionTo('error', 'Split bill load failed');
     }
   },
 

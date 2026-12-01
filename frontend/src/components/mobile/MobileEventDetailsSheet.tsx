@@ -48,12 +48,12 @@ export function MobileEventDetailsSheet(props: {
   );
 
   const handleRespond = async (s: RsvpStatus) => {
-    if (!ev()) return;
+    if (!ev() || busy() || s === myStatus()) return;
     setBusy(true);
     try {
       await props.onRespond(s, ev()!.recurrence ? 'occurrence' : 'series');
     } finally {
-      setBusy(false);
+      window.setTimeout(() => setBusy(false), 1500);
     }
   };
 

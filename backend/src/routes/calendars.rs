@@ -4,7 +4,7 @@ use crate::models::notification::SseNotificationEvent;
 use crate::models::state::StateMachineDTO;
 use crate::repositories::calendar_repo::CalendarRepository;
 use crate::repositories::now_sec;
-use crate::routes::{extract_client_ip, require_session};
+use crate::routes::{AuthenticatedUser, extract_client_ip};
 use crate::state::AppState;
 use axum::{
     Json,
@@ -18,16 +18,15 @@ use tracing::info;
 use validator::Validate;
 
 pub async fn list_calendars(
-    headers: HeaderMap,
+    AuthenticatedUser(session): AuthenticatedUser,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let calendars = state.cal_repo.list_user_calendars(&session.user.id).await?;
     Ok(Json(StateMachineDTO::active(json!({ "calendars": calendars }))))
 }
 
 pub async fn create_calendar(
-    headers: HeaderMap,
+    AuthenticatedUser(session): AuthenticatedUser,
     State(state): State<AppState>,
     Json(payload): Json<CreateCalendarRequest>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -35,7 +34,6 @@ pub async fn create_calendar(
         .validate()
         .map_err(|e| AppError::BadRequest(format!("Validation error: {e}")))?;
 
-    let session = require_session(&headers, &state).await?;
     let cal = state
         .cal_repo
         .create_calendar(
@@ -76,12 +74,14 @@ pub async fn preview_invite(
 }
 
 pub async fn join_calendar(
+    AuthenticatedUser(session): AuthenticatedUser,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     State(state): State<AppState>,
     Json(payload): Json<JoinCalendarRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    if !state.auth_limiter.check(&format!("{}:join", addr.ip())) {
+    let ip = extract_client_ip(&headers, addr);
+    if !state.auth_limiter.check(&format!("{ip}:join")) {
         return Err(AppError::TooManyRequests(
             "Too many join attempts. Please wait a minute.".to_string(),
         ));
@@ -91,7 +91,6 @@ pub async fn join_calendar(
         .validate()
         .map_err(|e| AppError::BadRequest(format!("Validation error: {e}")))?;
 
-    let session = require_session(&headers, &state).await?;
     let cal = state
         .cal_repo
         .join_by_invite_code(&session.user.id, &payload.invite_code)
@@ -111,11 +110,10 @@ pub async fn join_calendar(
 }
 
 pub async fn list_members(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(calendar_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     if !state.cal_repo.is_member(&calendar_id, &session.user.id).await? {
         return Err(AppError::Forbidden("You do not belong to this calendar".to_string()));
     }
@@ -124,11 +122,10 @@ pub async fn list_members(
 }
 
 pub async fn remove_member(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path((calendar_id, member_id)): Path<(String, String)>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     if !state.cal_repo.is_member(&calendar_id, &session.user.id).await? {
         return Err(AppError::Forbidden("You do not belong to this calendar".to_string()));
     }
@@ -175,12 +172,10 @@ pub async fn remove_member(
 }
 
 pub async fn delete_calendar(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(calendar_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
-
     let cal = state
         .cal_repo
         .get_calendar(&calendar_id)

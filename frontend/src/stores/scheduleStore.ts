@@ -243,4 +243,8 @@ if (typeof document !== 'undefined') {
       }
     }
   });
+  document.addEventListener('freeze', teardownStreams);
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', teardownStreams);
 }

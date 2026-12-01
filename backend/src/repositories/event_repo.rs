@@ -188,7 +188,6 @@ pub trait EventRepository: Send + Sync {
         &self,
         event_id: &str,
         responder_id: &str,
-        guest_name: Option<&str>,
         key: &str,
         status: &str,
         scope: &str,
@@ -632,7 +631,6 @@ impl EventRepository for SqliteEventRepository {
         &self,
         event_id: &str,
         responder_id: &str,
-        guest_name: Option<&str>,
         key: &str,
         status: &str,
         scope: &str,
@@ -649,27 +647,6 @@ impl EventRepository for SqliteEventRepository {
         let Some(existing) = self.get_event(event_id).await? else {
             return Ok(None);
         };
-
-        if let Some(name) = guest_name {
-            let mut guests = existing.guest_names;
-            if let Some(obj) = guests.as_object_mut() {
-                if !obj.contains_key(responder_id) && obj.len() >= MAX_RESPONDERS {
-                    return Err(AppError::BadRequest(
-                        "Guest RSVP limit reached for this event".to_string(),
-                    ));
-                }
-                obj.insert(
-                    responder_id.to_string(),
-                    serde_json::Value::String(name.trim().to_string()),
-                );
-            }
-            let guest_json = serde_json::to_string(&guests).unwrap_or_else(|_| "{}".to_string());
-            sqlx::query("UPDATE schedule_events SET guest_names_json = ? WHERE id = ?")
-                .bind(guest_json)
-                .bind(event_id)
-                .execute(&self.pool)
-                .await?;
-        }
 
         if scope == "series" {
             let mut series = existing.series_responses;

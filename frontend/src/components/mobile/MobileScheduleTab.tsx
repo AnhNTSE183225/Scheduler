@@ -68,16 +68,32 @@ export function MobileScheduleTab(props: {
   let ignoreScrollUntil = 0;
 
   onMount(() => {
-    const timer = window.setInterval(() => {
-      if (!document.hidden) setNow(new Date());
-    }, 60_000);
-    const onVis = () => {
-      if (!document.hidden) setNow(new Date());
+    let timer: ReturnType<typeof window.setInterval> | null = null;
+    const stopTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
     };
+    const startTimer = () => {
+      stopTimer();
+      if (!document.hidden) {
+        timer = window.setInterval(() => setNow(new Date()), 60_000);
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) {
+        stopTimer();
+      } else {
+        setNow(new Date());
+        startTimer();
+      }
+    };
+    startTimer();
     document.addEventListener('visibilitychange', onVis);
     requestAnimationFrame(() => scrollStripToWeek(cursor(), false));
     onCleanup(() => {
-      window.clearInterval(timer);
+      stopTimer();
       if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
       document.removeEventListener('visibilitychange', onVis);
     });

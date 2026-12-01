@@ -97,9 +97,7 @@ pub struct RespondEventRequest {
 }
 
 #[derive(Debug, Clone, Deserialize, Validate)]
-pub struct GuestRespondRequest {
-    #[validate(length(min = 1, max = 80))]
-    pub name: String,
+pub struct RespondPublicEventRequest {
     pub key: String,
     pub status: String, // "accepted" | "tentative" | "declined"
     pub scope: Option<String>,

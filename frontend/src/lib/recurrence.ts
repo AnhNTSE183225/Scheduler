@@ -81,8 +81,7 @@ export function expandEvents(events: ScheduleEvent[], from: Date, to: Date): Occ
 
 export function getInviteeIds(event: ScheduleEvent, members: ServerMember[]): string[] {
   const baseIds = event.inviteEveryone ? members.map((m) => m.id) : event.inviteeIds || [];
-  const guestIds = Object.keys(event.guestNames || {});
-  return Array.from(new Set([event.organizerId, ...baseIds, ...guestIds]));
+  return Array.from(new Set([event.organizerId, ...baseIds]));
 }
 
 export function isInvited(event: ScheduleEvent, userId: string, members: ServerMember[]): boolean {
@@ -107,7 +106,7 @@ export function summarizeResponses(event: ScheduleEvent, key: string, members: S
     const member =
       members.find((m) => m.id === id) ?? {
         id,
-        name: event.guestNames?.[id] || (id === event.organizerId ? event.organizerName || 'Organizer' : 'Invited Guest'),
+        name: id === event.organizerId ? event.organizerName || 'Organizer' : 'Member',
         avatar: id === event.organizerId ? event.organizerAvatar ?? null : null,
       };
     groups[getResponse(event, key, id) ?? 'pending'].push(member);

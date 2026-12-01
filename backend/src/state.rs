@@ -29,5 +29,6 @@ pub struct AppState {
     pub reminder_svc: Arc<ReminderScheduler<SqliteEventRepository, SqliteCalendarRepository, SqlitePushRepository>>,
     pub auth_limiter: RateLimiter,
     pub public_limiter: RateLimiter,
+    pub status_limiter: RateLimiter,
     pub sse_tickets: SseTicketStore,
 }

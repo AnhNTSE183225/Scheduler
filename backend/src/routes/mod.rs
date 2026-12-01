@@ -11,7 +11,8 @@ use crate::models::auth::UserSession;
 use crate::state::AppState;
 use axum::{
     Router,
-    http::{HeaderMap, header},
+    extract::FromRequestParts,
+    http::{HeaderMap, header, request::Parts},
     routing::{get, post},
 };
 
@@ -49,7 +50,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bills/{bill_id}", get(bills::get_bill).delete(bills::delete_bill))
         .route("/api/bills/{bill_id}/paid", post(bills::set_bill_paid))
         .route("/api/bills/{bill_id}/complete", post(bills::set_bill_completed))
-        // Public Shareable Event Links (zero-friction RSVP & Push subscribe)
+        // Authenticated Shareable Event Links (RSVP & Push subscribe)
         .route("/api/public/events/{share_token}", get(public_events::get_public_event))
         .route("/api/public/events/{share_token}/respond", post(public_events::respond_public_event))
         .route(
@@ -82,10 +83,22 @@ pub fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
     }
 }
 
-pub async fn require_session(headers: &HeaderMap, state: &AppState) -> Result<UserSession, AppError> {
-    let token = extract_bearer_token(headers)
-        .ok_or_else(|| AppError::Unauthorized("Missing authentication token".to_string()))?;
-    state.auth_svc.verify_token(&token).await
+/// Type-safe compile-time extractor enforcing valid Bearer session authentication.
+#[derive(Debug, Clone)]
+pub struct AuthenticatedUser(pub UserSession);
+
+impl FromRequestParts<AppState> for AuthenticatedUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = extract_bearer_token(&parts.headers)
+            .ok_or_else(|| AppError::Unauthorized("Missing authentication token".to_string()))?;
+        let session = state.auth_svc.verify_token(&token).await?;
+        Ok(Self(session))
+    }
 }
 
 pub fn extract_client_ip(headers: &HeaderMap, addr: std::net::SocketAddr) -> String {

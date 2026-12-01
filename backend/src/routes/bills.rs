@@ -6,12 +6,11 @@ use crate::models::state::StateMachineDTO;
 use crate::repositories::bill_repo::BillRepository;
 use crate::repositories::calendar_repo::CalendarRepository;
 use crate::repositories::now_sec;
-use crate::routes::require_session;
+use crate::routes::AuthenticatedUser;
 use crate::state::AppState;
 use axum::{
     Json,
     extract::{Path, State},
-    http::HeaderMap,
     response::IntoResponse,
 };
 use serde_json::json;
@@ -29,10 +28,9 @@ fn redact_bill_for_viewer(mut bill: SplitBill, viewer_id: &str) -> SplitBill {
 }
 
 pub async fn list_bills(
-    headers: HeaderMap,
+    AuthenticatedUser(session): AuthenticatedUser,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let bills = state
         .bill_repo
         .list_bills_for_user(&session.user.id)
@@ -45,11 +43,10 @@ pub async fn list_bills(
 }
 
 pub async fn get_bill(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(bill_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let bill = state
         .bill_repo
         .get_bill(&bill_id)
@@ -68,11 +65,18 @@ pub async fn get_bill(
 }
 
 pub async fn create_bill(
-    headers: HeaderMap,
+    AuthenticatedUser(session): AuthenticatedUser,
     State(state): State<AppState>,
     Json(payload): Json<CreateBillRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
+    if !state
+        .auth_limiter
+        .check(&format!("bill_create:{}", session.user.id))
+    {
+        return Err(AppError::TooManyRequests(
+            "Too many split bills created. Please wait a minute.".to_string(),
+        ));
+    }
 
     let bank_bin = session
         .user
@@ -253,12 +257,11 @@ pub async fn create_bill(
 }
 
 pub async fn set_bill_paid(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(bill_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
     Json(payload): Json<SetBillPaidRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let mut bill = state
         .bill_repo
         .get_bill(&bill_id)
@@ -291,8 +294,10 @@ pub async fn set_bill_paid(
     }
 
     let mut found = false;
+    let mut changed = false;
     for s in &mut bill.shares {
         if s.user_id == target_user_id {
+            changed = s.paid != Some(payload.paid);
             s.paid = Some(payload.paid);
             found = true;
             break;
@@ -300,6 +305,21 @@ pub async fn set_bill_paid(
     }
     if !found {
         return Err(AppError::NotFound("Participant not found in bill".to_string()));
+    }
+    if !changed {
+        return Ok(Json(StateMachineDTO::active(json!({
+            "bill": redact_bill_for_viewer(bill, &session.user.id)
+        }))));
+    }
+
+    if !state
+        .status_limiter
+        .check(&format!("bill_paid:{}:{}", session.user.id, bill.id))
+    {
+        return Err(AppError::TooManyRequests(
+            "Too many payment status changes. Please wait a moment before toggling again."
+                .to_string(),
+        ));
     }
 
     state.bill_repo.update_shares(&bill.id, &bill.shares).await?;
@@ -321,12 +341,11 @@ pub async fn set_bill_paid(
 }
 
 pub async fn set_bill_completed(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(bill_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
     Json(payload): Json<SetBillCompletedRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let mut bill = state
         .bill_repo
         .get_bill(&bill_id)
@@ -336,6 +355,19 @@ pub async fn set_bill_completed(
     if bill.creator_id != session.user.id {
         return Err(AppError::Forbidden(
             "Only the bill owner can complete or reopen this split bill".to_string(),
+        ));
+    }
+
+    if bill.completed == payload.completed {
+        return Ok(Json(StateMachineDTO::active(json!({ "bill": bill }))));
+    }
+
+    if !state
+        .status_limiter
+        .check(&format!("bill_complete:{}:{}", session.user.id, bill.id))
+    {
+        return Err(AppError::TooManyRequests(
+            "Too many completion status changes. Please wait a moment.".to_string(),
         ));
     }
 
@@ -357,11 +389,10 @@ pub async fn set_bill_completed(
 }
 
 pub async fn delete_bill(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(bill_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     let bill = state
         .bill_repo
         .get_bill(&bill_id)

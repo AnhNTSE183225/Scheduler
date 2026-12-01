@@ -2,7 +2,7 @@ import { Show, createEffect, createSignal, onMount } from 'solid-js';
 import { Bell, BellOff, Check, KeyRound, Landmark, Lock, LogOut } from 'lucide-solid';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { AvatarBadge } from '@/components/schedule/AvatarBadge';
-import { fetchVietQrBanks, type VietQrBank } from '@/lib/vietqr';
+import { fetchVietQrBanks, type VietQrBank } from '@/api/vietqr';
 import { authStore } from '@/stores/authStore';
 import { notificationStore } from '@/stores/notificationStore';
 import { scheduleStore } from '@/stores/scheduleStore';

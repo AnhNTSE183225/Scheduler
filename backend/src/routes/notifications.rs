@@ -5,7 +5,7 @@ use crate::models::notification::{
 use crate::models::state::StateMachineDTO;
 use crate::repositories::calendar_repo::CalendarRepository;
 use crate::repositories::push_repo::PushRepository;
-use crate::routes::{extract_client_ip, require_session};
+use crate::routes::{AuthenticatedUser, extract_client_ip};
 use crate::services::push_service::{PushPayload, validate_push_endpoint};
 use crate::state::AppState;
 use async_stream::stream;
@@ -41,6 +41,7 @@ pub async fn get_vapid_key(State(state): State<AppState>) -> Json<VapidPublicKey
 }
 
 pub async fn subscribe_push(
+    AuthenticatedUser(session): AuthenticatedUser,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -58,7 +59,6 @@ pub async fn subscribe_push(
         .map_err(|e| AppError::BadRequest(format!("Invalid push subscription: {e}")))?;
     validate_push_endpoint(&payload.endpoint)?;
 
-    let session = require_session(&headers, &state).await?;
     let sub = state
         .push_repo
         .upsert_subscription(
@@ -75,6 +75,7 @@ pub async fn subscribe_push(
 }
 
 pub async fn unsubscribe_push(
+    AuthenticatedUser(session): AuthenticatedUser,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -87,7 +88,6 @@ pub async fn unsubscribe_push(
         ));
     }
 
-    let session = require_session(&headers, &state).await?;
     state
         .push_repo
         .delete_subscription_for_user(&payload.endpoint, &session.user.id)
@@ -99,6 +99,7 @@ pub async fn unsubscribe_push(
 }
 
 pub async fn send_test_push(
+    AuthenticatedUser(session): AuthenticatedUser,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -110,7 +111,6 @@ pub async fn send_test_push(
         ));
     }
 
-    let session = require_session(&headers, &state).await?;
     let subs = state
         .push_repo
         .list_subscriptions_for_users(&[session.user.id.clone()])
@@ -131,11 +131,10 @@ pub async fn send_test_push(
 }
 
 pub async fn issue_stream_ticket(
+    AuthenticatedUser(session): AuthenticatedUser,
     Path(calendar_id): Path<String>,
-    headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session = require_session(&headers, &state).await?;
     if !state.cal_repo.is_member(&calendar_id, &session.user.id).await? {
         return Err(AppError::Forbidden("You do not belong to this calendar".to_string()));
     }

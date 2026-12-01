@@ -9,17 +9,113 @@ use crate::services::push_service::{PushPayload, PushService};
 use crate::services::sse_service::SseService;
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, TimeZone, Utc};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tokio::time::{Duration, sleep};
 use tracing::{info, warn};
+
+const PUSH_COOLDOWN_SECS: u64 = 45;
+const MAX_THROTTLE_ENTRIES: usize = 4096;
+
+#[derive(Clone)]
+struct PendingPush {
+    state_tag: String,
+    subs: Vec<PushSubscriptionRecord>,
+    payload: PushPayload,
+}
+
+struct ThrottleEntry {
+    last_sent_at: Instant,
+    last_sent_state: String,
+    pending: Option<PendingPush>,
+    flush_scheduled: bool,
+}
+
+enum ThrottleDecision {
+    SendNow,
+    ScheduleFlush(Duration),
+    Coalesced,
+}
+
+#[derive(Clone)]
+struct NotificationThrottle {
+    window: Duration,
+    entries: Arc<Mutex<HashMap<String, ThrottleEntry>>>,
+}
+
+impl NotificationThrottle {
+    fn new(window: Duration) -> Self {
+        Self {
+            window,
+            entries: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    fn submit(&self, key: &str, state_tag: String, subs: Vec<PushSubscriptionRecord>, payload: PushPayload) -> ThrottleDecision {
+        let now = Instant::now();
+        let Ok(mut map) = self.entries.lock() else {
+            return ThrottleDecision::SendNow;
+        };
+
+        if map.len() >= MAX_THROTTLE_ENTRIES && !map.contains_key(key) {
+            let window = self.window;
+            map.retain(|_, e| e.flush_scheduled || now.duration_since(e.last_sent_at) < window);
+        }
+
+        if let Some(entry) = map.get_mut(key) {
+            let elapsed = now.duration_since(entry.last_sent_at);
+            if elapsed >= self.window && !entry.flush_scheduled {
+                entry.last_sent_at = now;
+                entry.last_sent_state = state_tag;
+                entry.pending = None;
+                return ThrottleDecision::SendNow;
+            }
+            entry.pending = Some(PendingPush { state_tag, subs, payload });
+            if !entry.flush_scheduled {
+                entry.flush_scheduled = true;
+                let remaining = self.window.saturating_sub(elapsed);
+                return ThrottleDecision::ScheduleFlush(remaining);
+            }
+            return ThrottleDecision::Coalesced;
+        }
+
+        map.insert(
+            key.to_string(),
+            ThrottleEntry {
+                last_sent_at: now,
+                last_sent_state: state_tag,
+                pending: None,
+                flush_scheduled: false,
+            },
+        );
+        ThrottleDecision::SendNow
+    }
+
+    fn take_flush(&self, key: &str) -> Option<PendingPush> {
+        let now = Instant::now();
+        let Ok(mut map) = self.entries.lock() else {
+            return None;
+        };
+        let entry = map.get_mut(key)?;
+        entry.flush_scheduled = false;
+        let pending = entry.pending.take()?;
+        if pending.state_tag == entry.last_sent_state {
+            return None;
+        }
+        entry.last_sent_at = now;
+        entry.last_sent_state = pending.state_tag.clone();
+        Some(pending)
+    }
+}
 
 pub struct ReminderScheduler<ER: EventRepository, CR: CalendarRepository, PR: PushRepository> {
     event_repo: ER,
     cal_repo: CR,
     push_repo: PR,
-    push_svc: PushService<PR>,
+    push_svc: Arc<PushService<PR>>,
     sse_svc: SseService,
     frontend_url: String,
+    throttle: NotificationThrottle,
 }
 
 impl<ER, CR, PR> ReminderScheduler<ER, CR, PR>
@@ -40,9 +136,49 @@ where
             event_repo,
             cal_repo,
             push_repo,
-            push_svc,
+            push_svc: Arc::new(push_svc),
             sse_svc,
             frontend_url: frontend_url.trim_end_matches('/').to_string(),
+            throttle: NotificationThrottle::new(Duration::from_secs(PUSH_COOLDOWN_SECS)),
+        }
+    }
+
+    async fn dispatch_throttled_push(
+        &self,
+        throttle_key: String,
+        state_tag: String,
+        subs: Vec<PushSubscriptionRecord>,
+        payload: PushPayload,
+        log_context: &'static str,
+    ) {
+        if subs.is_empty() {
+            return;
+        }
+        match self.throttle.submit(&throttle_key, state_tag, subs.clone(), payload.clone()) {
+            ThrottleDecision::SendNow => {
+                let sent = self.push_svc.dispatch_to_subscriptions(&subs, &payload).await;
+                if sent > 0 {
+                    info!(key = %throttle_key, sent, "{log_context}");
+                }
+            }
+            ThrottleDecision::ScheduleFlush(wait_dur) => {
+                let throttle = self.throttle.clone();
+                let push_svc = self.push_svc.clone();
+                tokio::spawn(async move {
+                    sleep(wait_dur).await;
+                    if let Some(pending) = throttle.take_flush(&throttle_key) {
+                        let sent = push_svc
+                            .dispatch_to_subscriptions(&pending.subs, &pending.payload)
+                            .await;
+                        if sent > 0 {
+                            info!(key = %throttle_key, sent, "Dispatched coalesced {log_context}");
+                        }
+                    }
+                });
+            }
+            ThrottleDecision::Coalesced => {
+                info!(key = %throttle_key, "Coalesced duplicate status notification within cooldown");
+            }
         }
     }
 
@@ -115,7 +251,20 @@ where
                 url: format!("{}/e/{}", self.frontend_url, updated_event.share_token),
                 tag: format!("update-{}", updated_event.id),
             };
-            let _ = self.push_svc.dispatch_to_subscriptions(&subs, &payload).await;
+            let state_tag = format!(
+                "{}:{}:{}",
+                updated_event.start,
+                updated_event.duration_minutes,
+                serde_json::to_string(&updated_event.recurrence).unwrap_or_default()
+            );
+            self.dispatch_throttled_push(
+                format!("event_updated:{}", updated_event.id),
+                state_tag,
+                subs,
+                payload,
+                "Dispatched event reschedule Web Push",
+            )
+            .await;
         }
     }
 
@@ -214,10 +363,14 @@ where
             tag: format!("rsvp-{}-{}", event.id, responder_id),
         };
 
-        let sent = self.push_svc.dispatch_to_subscriptions(&subs, &payload).await;
-        if sent > 0 {
-            info!(event_id = %event.id, organizer_id = %event.organizer_id, sent, "Dispatched RSVP notification Web Push");
-        }
+        self.dispatch_throttled_push(
+            format!("rsvp:{}:{}", event.id, responder_id),
+            status.to_string(),
+            subs,
+            payload,
+            "Dispatched RSVP notification Web Push",
+        )
+        .await;
     }
 
     pub async fn notify_bill_created(&self, bill: &SplitBill) {
@@ -332,10 +485,14 @@ where
             url: format!("{}/?bill={}", self.frontend_url, bill.id),
             tag: format!("bill-paid-{}-{}", bill.id, target_user_id),
         };
-        let sent = self.push_svc.dispatch_to_subscriptions(&subs, &payload).await;
-        if sent > 0 {
-            info!(bill_id = %bill.id, notify_user_id = %notify_user_id, paid, sent, "Dispatched bill payment status Web Push");
-        }
+        self.dispatch_throttled_push(
+            format!("bill_paid:{}:{}:{}", bill.id, actor_id, target_user_id),
+            if paid { "paid".to_string() } else { "unpaid".to_string() },
+            subs,
+            payload,
+            "Dispatched bill payment status Web Push",
+        )
+        .await;
     }
 
     pub async fn notify_bill_completed(&self, bill: &SplitBill, completed: bool) {
@@ -686,5 +843,49 @@ mod tests {
         assert_eq!(upcoming_occurrences(&ev, now).len(), 1);
         ev.cancelled_occurrences.push("2026-11-20".to_string());
         assert_eq!(upcoming_occurrences(&ev, now).len(), 0);
+    }
+
+    fn dummy_payload(body: &str) -> PushPayload {
+        PushPayload {
+            title: "Test".to_string(),
+            body: body.to_string(),
+            url: "https://example.com".to_string(),
+            tag: "tag".to_string(),
+        }
+    }
+
+    #[test]
+    fn throttle_sends_first_then_coalesces_back_to_same_state() {
+        let t = NotificationThrottle::new(Duration::from_secs(60));
+        assert!(matches!(
+            t.submit("k", "paid".into(), vec![], dummy_payload("paid")),
+            ThrottleDecision::SendNow
+        ));
+        assert!(matches!(
+            t.submit("k", "unpaid".into(), vec![], dummy_payload("unpaid")),
+            ThrottleDecision::ScheduleFlush(_)
+        ));
+        assert!(matches!(
+            t.submit("k", "paid".into(), vec![], dummy_payload("paid")),
+            ThrottleDecision::Coalesced
+        ));
+        // Settled back to "paid" (same as already sent) -> flush must suppress!
+        assert!(t.take_flush("k").is_none());
+    }
+
+    #[test]
+    fn throttle_flushes_latest_when_final_state_differs() {
+        let t = NotificationThrottle::new(Duration::from_secs(60));
+        assert!(matches!(
+            t.submit("k", "paid".into(), vec![], dummy_payload("paid")),
+            ThrottleDecision::SendNow
+        ));
+        assert!(matches!(
+            t.submit("k", "unpaid".into(), vec![], dummy_payload("unpaid")),
+            ThrottleDecision::ScheduleFlush(_)
+        ));
+        let flushed = t.take_flush("k").expect("expected coalesced trailing push");
+        assert_eq!(flushed.state_tag, "unpaid");
+        assert_eq!(flushed.payload.body, "unpaid");
     }
 }

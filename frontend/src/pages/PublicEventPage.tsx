@@ -31,14 +31,11 @@ export function PublicEventPage(props: { shareToken: string; onBackHome: () => v
   const [status, setStatus] = createSignal<EntityStatus>('loading');
   const [payload, setPayload] = createSignal<PublicEventPayload | null>(null);
   const [errorMsg, setErrorMsg] = createSignal('');
-  const [guestName, setGuestName] = createSignal('');
   const [myResponderId, setMyResponderId] = createSignal('');
   const [scope, setScope] = createSignal<RsvpScope>('occurrence');
   const [tab, setTab] = createSignal<RsvpStatus | 'pending'>('accepted');
-  const [rsvpBusy, setRsvpBusy] = createSignal(false);
+  const [rsvpStatus, setRsvpStatus] = createSignal<EntityStatus>('idle');
   const [rsvpFeedback, setRsvpFeedback] = createSignal('');
-
-  const guestStorageKey = () => `pulseplan_guest_${props.shareToken}`;
 
   onMount(async () => {
     setStatus('loading');
@@ -47,7 +44,6 @@ export function PublicEventPage(props: { shareToken: string; onBackHome: () => v
       setPayload(res.data);
       const u = authStore.user();
       if (u) {
-        setGuestName(u.displayName);
         setMyResponderId(u.id);
       }
       setStatus('active');
@@ -79,35 +75,24 @@ export function PublicEventPage(props: { shareToken: string; onBackHome: () => v
 
   const handleRsvp = async (rsvp: RsvpStatus) => {
     const p = payload();
-    if (!p) return;
-    const u = authStore.user();
-    if (!u && !guestName().trim()) {
-      setRsvpFeedback('Please enter your name before RSVPing.');
-      return;
-    }
+    if (!p || rsvpStatus() === 'loading') return;
 
-    setRsvpBusy(true);
+    setRsvpStatus('loading');
     setRsvpFeedback('');
     try {
-      const existingGuestId = !u && myResponderId().startsWith('guest:') ? myResponderId() : undefined;
       const res = await postPublicRespond(
         props.shareToken,
-        guestName().trim() || u?.displayName || 'Guest',
         occKeyStr(),
         rsvp,
         p.event.recurrence ? scope() : 'series',
-        existingGuestId,
       );
       setPayload({ ...p, event: res.data.event });
       setMyResponderId(res.data.responderId);
-      if (!u && res.data.responderId.startsWith('guest:')) {
-        localStorage.setItem(guestStorageKey(), res.data.responderId);
-      }
+      setRsvpStatus('active');
       setRsvpFeedback(`Saved your response: ${rsvp}!`);
     } catch (err: unknown) {
+      setRsvpStatus('error');
       setRsvpFeedback(err instanceof Error ? err.message : 'Failed to save RSVP');
-    } finally {
-      setRsvpBusy(false);
     }
   };
 
@@ -214,7 +199,7 @@ export function PublicEventPage(props: { shareToken: string; onBackHome: () => v
                   )}
                 </Show>
 
-                {/* Instant 1-tap Guest RSVP */}
+                {/* Instant 1-tap RSVP */}
                 <div class="detail-block space-y-3">
                   <div class="flex items-center justify-between gap-2 flex-wrap">
                     <span class="text-xs font-semibold">RSVP to this invite</span>
@@ -230,20 +215,10 @@ export function PublicEventPage(props: { shareToken: string; onBackHome: () => v
                     </Show>
                   </div>
 
-                  <Show when={!authStore.user()}>
-                    <input
-                      type="text"
-                      value={guestName()}
-                      onInput={(e) => setGuestName(e.currentTarget.value)}
-                      placeholder="Your name (e.g. Minh)"
-                      class="w-full h-9 px-3 rounded-lg border border-border bg-card/80 text-xs text-foreground outline-none focus:border-primary"
-                    />
-                  </Show>
-
                   <div class="grid grid-cols-3 gap-2">
                     <button
                       type="button"
-                      disabled={rsvpBusy()}
+                      disabled={rsvpStatus() === 'loading'}
                       onClick={() => void handleRsvp('accepted')}
                       class={`rsvp-btn is-accepted ${myStatus() === 'accepted' ? 'is-active' : ''}`}
                     >
@@ -251,7 +226,7 @@ export function PublicEventPage(props: { shareToken: string; onBackHome: () => v
                     </button>
                     <button
                       type="button"
-                      disabled={rsvpBusy()}
+                      disabled={rsvpStatus() === 'loading'}
                       onClick={() => void handleRsvp('tentative')}
                       class={`rsvp-btn is-tentative ${myStatus() === 'tentative' ? 'is-active' : ''}`}
                     >
@@ -259,7 +234,7 @@ export function PublicEventPage(props: { shareToken: string; onBackHome: () => v
                     </button>
                     <button
                       type="button"
-                      disabled={rsvpBusy()}
+                      disabled={rsvpStatus() === 'loading'}
                       onClick={() => void handleRsvp('declined')}
                       class={`rsvp-btn is-declined ${myStatus() === 'declined' ? 'is-active' : ''}`}
                     >
@@ -272,11 +247,11 @@ export function PublicEventPage(props: { shareToken: string; onBackHome: () => v
                   </Show>
                 </div>
 
-                {/* Guest List */}
+                {/* Attendees */}
                 <div class="space-y-3">
                   <div class="flex items-center gap-1.5 text-xs font-semibold">
                     <Users size={14} class="text-primary" />
-                    <span>Guests</span>
+                    <span>Attendees</span>
                   </div>
                   <SlidingSegmentedControl<RsvpStatus | 'pending'>
                     value={tab()}
