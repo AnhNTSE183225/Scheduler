@@ -13,10 +13,11 @@ import {
 } from 'date-fns';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Plus } from 'lucide-solid';
 import { AvatarBadge } from '@/components/schedule/AvatarBadge';
+import { CoverScrimBackdrop } from '@/components/schedule/CoverScrimBackdrop';
 import { getCategoryMeta } from '@/components/pickers/CategoryMeta';
 import { SlidingSegmentedControl } from '@/components/ui/SlidingSegmentedControl';
 import { getCalendarColor, getCalendarLabel } from '@/lib/calendarColors';
-import { expandEvents, getResponse, isInvited, isOccurrenceOnDay } from '@/lib/recurrence';
+import { expandEvents, getResponse, isInvited, isOccurrenceOnDay, safeHttpUrl } from '@/lib/recurrence';
 import type { Occurrence, ScheduleEvent } from '@/models/schedule';
 import { authStore } from '@/stores/authStore';
 import { scheduleStore } from '@/stores/scheduleStore';
@@ -458,57 +459,86 @@ export function MobileScheduleTab(props: {
                           if (st() === 'declined') return 'Declined';
                           return 'Respond';
                         };
+                        const hasCover = () => Boolean(safeHttpUrl(o.event.imageUrl));
 
                         return (
                           <button
                             type="button"
                             data-next-upcoming={isNext() ? 'true' : undefined}
                             onClick={() => props.onOpenEvent(o)}
-                            class={`w-full text-left rounded-[23.5px] border border-border bg-card/60 px-5 pt-4 pb-5 transition-opacity ${
-                              isPast() ? 'opacity-50' : ''
-                            }`}
+                            class={`w-full text-left rounded-[23.5px] border border-border transition-all duration-200 ${
+                              hasCover()
+                                ? 'relative overflow-hidden bg-[#121318] shadow-2xl group active:scale-[0.99]'
+                                : 'bg-card/60 px-5 pt-4 pb-5'
+                            } ${isPast() ? 'opacity-50' : ''}`}
                           >
-                            <div class="flex justify-between items-center gap-2">
-                              <span class="text-[14px] font-mono font-semibold text-muted-foreground">
-                                {formatCardTime(o, g.day)}
-                              </span>
-                              <span
-                                class={`h-7 px-3 rounded-full text-[13px] font-semibold grid place-items-center ${
-                                  !isPast() && st() === 'accepted'
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'border border-border text-muted-foreground'
-                                }`}
-                              >
-                                {badgeText()}
-                              </span>
-                            </div>
+                            <CoverScrimBackdrop imageUrl={o.event.imageUrl} />
 
-                            <p class="mt-3 text-[23px] leading-[29px] font-semibold text-foreground truncate">
-                              {o.event.title}
-                            </p>
-
-                            <div class="mt-3 flex flex-wrap gap-2">
-                              <span
-                                class="h-7 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border"
-                                style={{
-                                  'border-color': calTheme().borderTint,
-                                  background: calTheme().bgTint,
-                                  color: calTheme().accent,
-                                }}
-                              >
-                                <span
-                                  class="w-1.5 h-1.5 rounded-full"
-                                  style={{ background: calTheme().accent }}
-                                />
-                                {calLabel()}
-                              </span>
-                              <Show when={o.event.location}>
-                                {(loc) => (
-                                  <span class="h-7 px-3 rounded-full border border-border text-xs text-muted-foreground inline-flex items-center max-w-[200px] truncate">
-                                    {loc().kind === 'address' ? loc().address : 'Online link'}
+                            <div class={hasCover() ? 'relative z-10 px-5 pt-4 pb-5 flex flex-col justify-between min-h-[132px]' : ''}>
+                              <div>
+                                <div class="flex justify-between items-center gap-2">
+                                  <span
+                                    class={`text-[14px] font-mono font-semibold ${
+                                      hasCover() ? 'text-neutral-300' : 'text-muted-foreground'
+                                    }`}
+                                  >
+                                    {formatCardTime(o, g.day)}
                                   </span>
-                                )}
-                              </Show>
+                                  <span
+                                    class={`h-7 px-3 rounded-full text-[13px] font-semibold grid place-items-center shrink-0 ${
+                                      !isPast() && st() === 'accepted'
+                                        ? 'bg-primary text-primary-foreground shadow-sm'
+                                        : hasCover()
+                                        ? 'bg-black/70 backdrop-blur-md border border-white/15 text-neutral-200'
+                                        : 'border border-border text-muted-foreground'
+                                    }`}
+                                  >
+                                    {badgeText()}
+                                  </span>
+                                </div>
+
+                                <p
+                                  class={
+                                    hasCover()
+                                      ? 'mt-2 text-[21px] leading-[27px] font-bold text-white drop-shadow-sm line-clamp-2 pr-2'
+                                      : 'mt-3 text-[23px] leading-[29px] font-semibold text-foreground truncate'
+                                  }
+                                >
+                                  {o.event.title}
+                                </p>
+                              </div>
+
+                              <div class="mt-3 flex flex-wrap gap-2">
+                                <span
+                                  class={`h-7 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border ${
+                                    hasCover() ? 'backdrop-blur-md' : ''
+                                  }`}
+                                  style={{
+                                    'border-color': calTheme().borderTint,
+                                    background: hasCover() ? 'rgba(0, 0, 0, 0.7)' : calTheme().bgTint,
+                                    color: calTheme().accent,
+                                  }}
+                                >
+                                  <span
+                                    class="w-1.5 h-1.5 rounded-full"
+                                    style={{ background: calTheme().accent }}
+                                  />
+                                  {calLabel()}
+                                </span>
+                                <Show when={o.event.location}>
+                                  {(loc) => (
+                                    <span
+                                      class={`h-7 px-3 rounded-full border text-xs inline-flex items-center max-w-[200px] truncate ${
+                                        hasCover()
+                                          ? 'bg-black/70 backdrop-blur-md border-white/15 text-neutral-200'
+                                          : 'border-border text-muted-foreground'
+                                      }`}
+                                    >
+                                      {loc().kind === 'address' ? loc().address : 'Online link'}
+                                    </span>
+                                  )}
+                                </Show>
+                              </div>
                             </div>
                           </button>
                         );
@@ -603,24 +633,34 @@ export function MobileScheduleTab(props: {
           >
             <div class="mt-2.5 space-y-2.5">
               <For each={selectedDayItems()}>
-                {(o) => (
-                  <button
-                    type="button"
-                    onClick={() => props.onOpenEvent(o)}
-                    class="w-full text-left rounded-[23.5px] border border-border bg-card/60 px-5 py-4 flex items-center justify-between gap-3"
-                  >
-                    <div class="min-w-0">
-                      <div class="text-xs font-mono text-muted-foreground">
-                        {format(o.start, 'HH:mm')} - {format(o.end, 'HH:mm')}
+                {(o) => {
+                  const hasCover = () => Boolean(safeHttpUrl(o.event.imageUrl));
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => props.onOpenEvent(o)}
+                      class={`w-full text-left rounded-[23.5px] border border-border px-5 py-4 flex items-center justify-between gap-3 transition-all ${
+                        hasCover()
+                          ? 'relative overflow-hidden bg-[#121318] shadow-xl group min-h-[88px] active:scale-[0.99]'
+                          : 'bg-card/60'
+                      }`}
+                    >
+                      <CoverScrimBackdrop imageUrl={o.event.imageUrl} />
+                      <div class="relative z-10 min-w-0">
+                        <div class={`text-xs font-mono ${hasCover() ? 'text-neutral-300' : 'text-muted-foreground'}`}>
+                          {format(o.start, 'HH:mm')} - {format(o.end, 'HH:mm')}
+                        </div>
+                        <div class={`text-base font-semibold truncate mt-0.5 ${hasCover() ? 'text-white drop-shadow-sm' : ''}`}>
+                          {o.event.title}
+                        </div>
                       </div>
-                      <div class="text-base font-semibold truncate mt-0.5">{o.event.title}</div>
-                    </div>
-                    <span
-                      class="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ background: getCalendarColor(o.event.calendarId, calendars()).accent }}
-                    />
-                  </button>
-                )}
+                      <span
+                        class="relative z-10 w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ background: getCalendarColor(o.event.calendarId, calendars()).accent }}
+                      />
+                    </button>
+                  );
+                }}
               </For>
             </div>
           </Show>

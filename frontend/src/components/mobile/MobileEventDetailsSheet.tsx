@@ -102,6 +102,14 @@ export function MobileEventDetailsSheet(props: {
 
               {/* Scrollable Cards */}
               <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-[18px] py-3 space-y-4">
+                <Show when={safeHttpUrl(event().imageUrl)}>
+                  {(imgSrc) => (
+                    <div class="rounded-[23.5px] overflow-hidden border border-border bg-[#121318]">
+                      <img src={imgSrc()} alt="" class="w-full h-44 object-cover" />
+                    </div>
+                  )}
+                </Show>
+
                 {/* Date Card */}
                 <div class="rounded-[23.5px] border border-border bg-card/60 px-5 py-4 flex gap-3 items-start">
                   <Calendar size={18} class="text-primary mt-0.5 shrink-0" />

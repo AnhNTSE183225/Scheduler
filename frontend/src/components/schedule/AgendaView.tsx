@@ -3,8 +3,9 @@ import { addDays, format, isSameDay, isToday, startOfDay } from 'date-fns';
 import { CalendarDays, Link2, MapPin, Repeat2 } from 'lucide-solid';
 import { getCategoryMeta } from '@/components/pickers/CategoryMeta';
 import { AvatarBadge } from './AvatarBadge';
+import { CoverScrimBackdrop } from './CoverScrimBackdrop';
 import { getCalendarColor, getCalendarLabel } from '@/lib/calendarColors';
-import { getResponse, isInvited } from '@/lib/recurrence';
+import { getResponse, isInvited, safeHttpUrl } from '@/lib/recurrence';
 import type { CalendarSpace, Occurrence, ScheduleEventLocation, ServerMember } from '@/models/schedule';
 
 function LocationLabel(props: { location: ScheduleEventLocation | null }) {
@@ -134,25 +135,28 @@ export function AgendaView(props: {
                     const isPast = () => o.end.getTime() <= now().getTime();
                     const isNextUpcoming = () =>
                       nextUpcomingTarget() === `${format(g.day, 'yyyy-MM-dd')}::${o.key}`;
+                    const hasCover = () => Boolean(safeHttpUrl(o.event.imageUrl));
 
                     return (
                       <button
                         type="button"
                         data-next-upcoming={isNextUpcoming() ? 'true' : undefined}
-                        class={`agenda-item ${isPast() ? 'opacity-50 hover:opacity-80' : ''}`}
+                        class={`agenda-item ${hasCover() ? 'relative overflow-hidden group !bg-[#121318] min-h-[78px]' : ''} ${isPast() ? 'opacity-50 hover:opacity-80' : ''}`}
                         style={{ 'border-left': `3px solid ${calTheme().accent}` }}
                         onClick={() => props.onOpen(o)}
                       >
-                        <span class="agenda-time font-mono">
+                        <CoverScrimBackdrop imageUrl={o.event.imageUrl} />
+
+                        <span class={`agenda-time font-mono ${hasCover() ? 'relative z-10 text-white' : ''}`}>
                           <span>{isStartDay() ? format(o.start, 'HH:mm') : '00:00'}</span>
                           <br />
-                          <span class="text-[11px] font-medium text-muted-foreground">
+                          <span class={`text-[11px] font-medium ${hasCover() ? 'text-neutral-300' : 'text-muted-foreground'}`}>
                             {isEndDay() ? format(o.end, 'HH:mm') : '24:00'}
                           </span>
                         </span>
 
-                        <span class="flex-1 min-w-0 flex flex-col gap-1">
-                          <span class="flex items-center gap-1.5 text-sm font-semibold truncate">
+                        <span class="relative z-10 flex-1 min-w-0 flex flex-col gap-1">
+                          <span class={`flex items-center gap-1.5 text-sm font-semibold truncate ${hasCover() ? 'text-white drop-shadow-sm' : ''}`}>
                             <CatIcon size={14} class="text-primary/85 shrink-0" />
                             <span class="truncate">{o.event.title}</span>
                             <Show when={!isStartDay()}>
@@ -165,11 +169,11 @@ export function AgendaView(props: {
                             </Show>
                           </span>
 
-                          <span class="flex items-center gap-3 text-xs text-muted-foreground min-w-0 flex-wrap">
+                          <span class={`flex items-center gap-3 text-xs min-w-0 flex-wrap ${hasCover() ? 'text-neutral-200' : 'text-muted-foreground'}`}>
                             <span
-                              class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+                              class={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${hasCover() ? 'backdrop-blur-md' : ''}`}
                               style={{
-                                background: calTheme().bgTint,
+                                background: hasCover() ? 'rgba(0, 0, 0, 0.7)' : calTheme().bgTint,
                                 border: `1px solid ${calTheme().borderTint}`,
                                 color: calTheme().accent,
                               }}
@@ -196,9 +200,13 @@ export function AgendaView(props: {
 
                         <Show
                           when={!isPast()}
-                          fallback={<span class="rsvp-pill opacity-80">Ended</span>}
+                          fallback={
+                            <span class={`relative z-10 rsvp-pill opacity-80 ${hasCover() ? 'backdrop-blur-md' : ''}`}>
+                              Ended
+                            </span>
+                          }
                         >
-                          <span class={`rsvp-pill ${status() ? `is-${status()}` : 'is-pending'}`}>
+                          <span class={`relative z-10 rsvp-pill ${status() ? `is-${status()}` : 'is-pending'} ${hasCover() ? 'backdrop-blur-md' : ''}`}>
                             {invited()
                               ? status()
                                 ? status()![0].toUpperCase() + status()!.slice(1)
